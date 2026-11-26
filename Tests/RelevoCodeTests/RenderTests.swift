@@ -196,7 +196,9 @@ struct PaneRenderTests {
 @Suite(.serialized, .enabled(if: renderDirectory != nil, "Set RELEVO_RENDER_DIR to write screenshots of the window"))
 struct ResizeRenderTests {
     func narrow() -> (model: AppModel, window: WindowModel) {
-        let model = AppModel()
+        let suite = "relevo-render-tests"
+        UserDefaults.standard.removePersistentDomain(forName: suite)
+        let model = AppModel(defaults: UserDefaults(suiteName: suite)!)
         let repository = FileManager.default.temporaryDirectory.appending(path: "relevo-render-vertex")
         try? FileManager.default.createDirectory(at: repository.appending(path: ".git"), withIntermediateDirectories: true)
         let session = Session(
@@ -554,6 +556,18 @@ struct ResizeRenderTests {
     @Test func rendersTheAccountList() async throws {
         _ = NSApplication.shared
         let (model, scene) = narrow()
+        let work = model.accounts[1]
+        let copy = ClaudeAccount(configDirectory: URL(filePath: "/Users/ana/.claude-accounts/work-2"))
+        model.accounts.append(copy)
+        model.accountInfo[copy.id] = model.accountInfo[work.id]
+        model.record([
+            UsageWindow(id: "five_hour", utilization: 34, resetsAt: .now.addingTimeInterval(7200)),
+            UsageWindow(id: "seven_day", utilization: 61, resetsAt: nil),
+        ], for: .standard)
+        model.record([
+            UsageWindow(id: "five_hour", utilization: 86, resetsAt: .now.addingTimeInterval(3600)),
+            UsageWindow(id: "seven_day", utilization: 20, resetsAt: nil),
+        ], for: work)
         let hosting = NSHostingView(rootView: AccountList(model: model, window: scene) {})
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

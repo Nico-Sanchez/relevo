@@ -77,7 +77,7 @@ struct SessionView: View {
                 }
                 .help("Move this conversation to another account")
                 .disabled(!model.canHandOff(session))
-                UsageView(windows: session.usage)
+                UsageView(windows: model.usage(for: session))
                 Button {
                     TerminalLauncher.open(session.workingDirectory)
                 } label: {
@@ -999,6 +999,7 @@ struct EndedBanner: View {
 
 struct UsageView: View {
     let windows: [UsageWindow]
+    var showsPercent = false
 
     static func help(for window: UsageWindow) -> String {
         let used = Int(window.utilization)
@@ -1006,16 +1007,36 @@ struct UsageView: View {
         return String(localized: "\(used)% used, resets \(reset.formatted(.relative(presentation: .named)))")
     }
 
+    static func shown(_ windows: [UsageWindow]) -> [UsageWindow] {
+        windows.filter { ["five_hour", "seven_day"].contains($0.id) }
+    }
+
+    static func name(of window: UsageWindow) -> String {
+        window.id == "five_hour" ? String(localized: "5h") : String(localized: "Week")
+    }
+
+    static func summary(of windows: [UsageWindow]) -> String? {
+        let parts = shown(windows).map { "\(name(of: $0)) \(Int($0.utilization))%" }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     var body: some View {
         HStack(spacing: 10) {
-            ForEach(windows.filter { ["five_hour", "seven_day"].contains($0.id) }) { window in
+            ForEach(Self.shown(windows)) { window in
                 HStack(spacing: 4) {
-                    Text(window.id == "five_hour" ? String(localized: "5h") : String(localized: "Week"))
+                    Text(Self.name(of: window))
                         .foregroundStyle(.secondary)
+                        .fixedSize()
                     Gauge(value: min(window.utilization, 100), in: 0...100) {}
                         .gaugeStyle(.accessoryLinearCapacity)
                         .tint(window.utilization >= 80 ? .red : window.utilization >= 50 ? .orange : .green)
-                        .frame(width: 44)
+                        .frame(width: showsPercent ? 30 : 44)
+                    if showsPercent {
+                        Text(verbatim: "\(Int(window.utilization))%")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
+                    }
                 }
                 .font(.caption)
                 .help(Self.help(for: window))
@@ -1058,7 +1079,7 @@ struct ResumeBar: View {
                     }
                 )) {
                     ForEach(model.accounts) { account in
-                        Text(model.name(of: account)).tag(account.id)
+                        Text(model.choiceName(of: account)).tag(account.id)
                     }
                 }
                 .labelsHidden()

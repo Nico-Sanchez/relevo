@@ -201,6 +201,49 @@ import RelevoCI
         #expect(model.owner(of: past("desk-1")) == ClaudeAccount.standard.id)
     }
 
+    @Test func remembersEachAccountsUsageUntilItsWindowResets() {
+        let defaults = UserDefaults(suiteName: "relevo-tests-\(UUID().uuidString)")!
+        let model = model(defaults)
+        let reset = Date.now.addingTimeInterval(3600)
+        let session = session(in: second)
+        model.observe(session)
+
+        session.apply(.usage([
+            UsageWindow(id: "five_hour", utilization: 40, resetsAt: reset),
+            UsageWindow(id: "seven_day", utilization: 12, resetsAt: nil),
+        ]))
+
+        #expect(model.usage(of: second).map(\.utilization) == [40, 12])
+        #expect(model.usage(of: second, at: reset).map(\.utilization) == [0, 12])
+        #expect(model.usage(of: .standard).isEmpty)
+        #expect(self.model(defaults).usage(of: second).map(\.utilization) == [40, 12])
+        #expect(model.handOffTitle(for: second).hasSuffix("40% · Week 12%"))
+        #expect(model.handOffTitle(for: .standard) == model.name(of: .standard))
+    }
+
+    @Test func flagsTwoFoldersSignedInToTheSameAccount() {
+        let model = model()
+        let third = ClaudeAccount(configDirectory: URL(filePath: "/Users/ana/.claude-accounts/third"))
+        model.accounts = [.standard, second, third]
+        model.accountInfo = [
+            ClaudeAccount.standard.id: AccountInfo(email: "Ana@work.example", organization: "Ergodic", subscription: "team", organizationID: "org-1"),
+            second.id: AccountInfo(email: "ana@work.example", organization: "Ergodic", subscription: "team", organizationID: "org-1"),
+            third.id: AccountInfo(email: "ana@work.example", organization: "Ana's Organization", subscription: "pro", organizationID: "org-2"),
+        ]
+        let session = session(resuming: "s-1")
+
+        #expect(model.sameAccount(as: second) == .standard)
+        #expect(model.sameAccount(as: third) == nil)
+        #expect(model.detail(of: second) == second.folderName)
+        #expect(model.detail(of: third) == "Ana's Organization · Pro")
+        #expect(model.choiceName(of: second) == "ana@work.example (\(second.folderName))")
+        #expect(model.otherAccounts(than: .standard) == [third])
+        #expect(model.canHandOff(session))
+
+        model.accounts = [.standard, second]
+        #expect(!model.canHandOff(session))
+    }
+
     @Test func waitsForTheTurnToEndBeforeMovingIt() {
         let model = model()
         let busy = session()

@@ -58,7 +58,8 @@ public struct ClaudeAccount: Sendable, Equatable, Identifiable, Hashable {
             return AccountInfo(
                 email: status["email"]?.string,
                 organization: status["orgName"]?.string,
-                subscription: status["subscriptionType"]?.string
+                subscription: status["subscriptionType"]?.string,
+                organizationID: status["orgId"]?.string
             )
         }.value
     }
