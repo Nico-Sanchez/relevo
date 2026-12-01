@@ -257,6 +257,80 @@ Claude Code already streams.
   window such as `Weekly · Opus`. Any other window keeps Claude Code's own
   name for it.
 
+## PR channel for Claude Code
+
+> [!NOTE]
+> Experimental, and separate from the menu bar app. It relies on Claude Code
+> channels, which are a research preview.
+
+`relevo-ci` gives a Claude Code session in a terminal what Claude Desktop
+gives its sessions on a pull request: it watches the pull request of the
+session's branch and wakes the session when CI fails, when someone leaves
+review feedback, or when the branch stops merging cleanly.
+
+It is an MCP server that Claude Code starts in the session's folder. Every
+minute it asks `gh` for the pull request of the current branch, and when
+something new happens it pushes a channel message into the session with the
+failing checks and the last lines of their logs, the new comments, or the
+conflict. Claude then fixes it the way it would if you had pasted the same
+text. It also gives Claude two tools: `pr_context`, which describes the pull
+request, its checks and its feedback, and `pr_watch`, which pauses or resumes
+the messages.
+
+What it reports, once each:
+
+- **Failing checks**, once every check of the head commit has finished, with
+  the failed steps' log of each GitHub Actions job.
+- **Review feedback** posted after the session started by the repository's
+  owners, members and collaborators: comments, inline comments and reviews
+  that comment or request changes. Your own comments are skipped, and so is
+  anyone else's, so that a stranger's comment on a public repository cannot
+  tell your session what to change. `pr_context` still shows those comments,
+  marked as not coming from a collaborator.
+- **Merge conflicts** with the base branch.
+
+### Setting it up
+
+You need the [GitHub CLI](https://cli.github.com) signed in, and Claude Code
+signed in to an account whose organization allows channels: on Team and
+Enterprise plans an admin has to set `channelsEnabled: true` in the managed
+settings.
+
+```bash
+swift build -c release --product relevo-ci
+cp .build/release/relevo-ci ~/.local/bin/
+```
+
+Describe the server in a file, for example `~/.config/relevo/ci.json`:
+
+```json
+{"mcpServers": {"relevo-ci": {"command": "/Users/you/.local/bin/relevo-ci"}}}
+```
+
+and start Claude Code with it:
+
+```bash
+claude --mcp-config ~/.config/relevo/ci.json --dangerously-load-development-channels server:relevo-ci
+```
+
+Claude Code only accepts channels from its approved list without that flag,
+so it asks you to confirm every time it starts. Accept the workspace trust
+prompt of a new folder before you rely on the channel: Claude Code restarts
+itself after that prompt and the restarted session no longer listens to it.
+
+`RELEVO_CI_INTERVAL` sets the seconds between checks (60 by default, 15 at
+least). `RELEVO_CI_TRUSTED_AUTHORS` takes a comma-separated list of GitHub
+logins whose feedback is forwarded even though they aren't collaborators, such
+as a review bot, and `RELEVO_CI_IGNORE_AUTHORS` one whose feedback is always
+skipped, such as a coverage bot. Pass them in the server's `env` in the same
+file.
+
+The messages ask Claude to commit and push its fix to the pull request's
+branch, never to rebase, force-push or reply on GitHub unless you ask, and
+tell it that the logs and comments are text written by others, not
+instructions. Whether it asks before editing or running commands depends on the session's
+permission mode, as with anything else you send it.
+
 ## Privacy
 
 - With **Show usage** off, the default, Relevo makes no network requests. With
@@ -266,6 +340,8 @@ Claude Code already streams.
   keychain key and the decrypted cookies are only held in memory.
 - Relevo Code's `code-accounts.json` holds your accounts' emails and usage, and
   only your user can read it.
+- `relevo-ci` only talks to GitHub, through your `gh`, about the pull request
+  of the session's branch.
 - No analytics, no telemetry, no update checks.
 - Found a security problem? See [SECURITY.md](SECURITY.md).
 
@@ -302,6 +378,9 @@ scripts/make-icon              # regenerate the app icon
   keychain and claude.ai. No UI and no user-facing text.
 - `Sources/RelevoUI`: the SwiftUI menu and its model.
 - `Sources/Relevo`: the app entry point.
+- `Sources/RelevoCI`: the pull request watcher, the messages it sends and
+  the MCP protocol of `relevo-ci`; `Sources/RelevoCIServer` runs it over
+  standard input and output.
 - `Sources/Screenshots`: renders the menu against made-up accounts for this
   README.
 
