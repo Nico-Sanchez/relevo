@@ -4,6 +4,11 @@ public struct AccountInfo: Sendable, Equatable {
     public let email: String?
     public let organization: String?
     public let subscription: String?
+    public var organizationID: String? = nil
+
+    public var identity: String? {
+        email.map { "\($0.lowercased()) \(organizationID ?? organization ?? "")" }
+    }
 }
 
 public struct ModelOption: Sendable, Equatable, Identifiable, Codable {
@@ -116,10 +121,15 @@ public enum ContentBlock: Sendable, Equatable {
     case toolUse(id: String, name: String, input: JSONValue)
 }
 
-public struct UsageWindow: Sendable, Equatable, Identifiable {
+public struct UsageWindow: Sendable, Equatable, Identifiable, Codable {
     public let id: String
     public let utilization: Double
     public let resetsAt: Date?
+
+    public func current(at date: Date) -> UsageWindow {
+        guard let resetsAt, resetsAt <= date else { return self }
+        return UsageWindow(id: id, utilization: 0, resetsAt: nil)
+    }
 }
 
 public struct TurnResult: Sendable, Equatable {

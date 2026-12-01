@@ -50,6 +50,7 @@ final class AppModel {
     private(set) var titles: [String: String]
     private(set) var catalogs: [String: [ModelOption]]
     private(set) var accountEfforts: [String: String]
+    private(set) var accountUsage: [String: [UsageWindow]]
 
     let notifier: any Notifier
     private let defaults: UserDefaults
@@ -57,10 +58,12 @@ final class AppModel {
     var drafts: [Session.ID: String] = [:]
     private var usage: [String: AccountUsage]
     private var savedAccounts: [AccountSnapshot]?
+    private let accountsFile: URL
 
-    init(defaults: UserDefaults = .standard, notifier: any Notifier = SilentNotifier()) {
+    init(defaults: UserDefaults = .standard, notifier: any Notifier = SilentNotifier(), accountsFile: URL = AccountsFile.location) {
         self.defaults = defaults
         self.notifier = notifier
+        self.accountsFile = accountsFile
         accounts = [.standard] + (defaults.stringArray(forKey: "accountFolders") ?? []).map {
             ClaudeAccount(configDirectory: URL(filePath: $0))
         }
@@ -71,7 +74,8 @@ final class AppModel {
         titles = (defaults.dictionary(forKey: "sessionTitles") as? [String: String]) ?? [:]
         catalogs = defaults.data(forKey: "modelCatalogs").flatMap { try? JSONDecoder().decode([String: [ModelOption]].self, from: $0) } ?? [:]
         accountEfforts = (defaults.dictionary(forKey: "accountEfforts") as? [String: String]) ?? [:]
-        usage = AccountsFile.usage(at: AccountsFile.location)
+        usage = AccountsFile.usage(at: accountsFile)
+        accountUsage = defaults.data(forKey: "accountUsage").flatMap { try? JSONDecoder().decode([String: [UsageWindow]].self, from: $0) } ?? [:]
         notifier.onOpen = { [weak self] in self?.reveal($0) }
     }
 
@@ -207,14 +211,14 @@ final class AppModel {
         }
     }
 
-    private func recordUsage(_ windows: [UsageWindow], configDirectory: URL?) {
+    private func publishUsage(_ windows: [UsageWindow], configDirectory: URL?) {
         usage[ClaudeAccount(configDirectory: configDirectory).id] = AccountUsage(windows, at: .now)
         saveAccounts()
     }
 
     private func saveAccounts() {
         let snapshots = accounts.map { AccountSnapshot(account: $0, info: accountInfo[$0.id], usage: usage[$0.id]) }
-        guard snapshots != savedAccounts, (try? AccountsFile.write(snapshots, at: .now, to: AccountsFile.location)) != nil else { return }
+        guard snapshots != savedAccounts, (try? AccountsFile.write(snapshots, at: .now, to: accountsFile)) != nil else { return }
         savedAccounts = snapshots
     }
 
@@ -236,8 +240,37 @@ final class AppModel {
     }
 
     func detail(of account: ClaudeAccount) -> String {
-        guard let info = accountInfo[account.id] else { return account.folderName }
+        guard let info = accountInfo[account.id], sameAccount(as: account) == nil else { return account.folderName }
         return [info.organization, info.subscription?.capitalized].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    func choiceName(of account: ClaudeAccount) -> String {
+        sameAccount(as: account) == nil ? name(of: account) : "\(name(of: account)) (\(account.folderName))"
+    }
+
+    func handOffTitle(for account: ClaudeAccount) -> String {
+        [choiceName(of: account), UsageView.summary(of: usage(of: account))].compactMap { $0 }.joined(separator: " — ")
+    }
+
+    func sameAccount(as account: ClaudeAccount) -> ClaudeAccount? {
+        guard let identity = accountInfo[account.id]?.identity else { return nil }
+        return accounts.first { $0 != account && accountInfo[$0.id]?.identity == identity }
+    }
+
+    func record(_ windows: [UsageWindow], for account: ClaudeAccount) {
+        guard !windows.isEmpty, accountUsage[account.id] != windows else { return }
+        accountUsage[account.id] = windows
+        if let data = try? JSONEncoder().encode(accountUsage) {
+            defaults.set(data, forKey: "accountUsage")
+        }
+    }
+
+    func usage(of account: ClaudeAccount, at date: Date = .now) -> [UsageWindow] {
+        (accountUsage[account.id] ?? []).map { $0.current(at: date) }
+    }
+
+    func usage(for session: Session, at date: Date = .now) -> [UsageWindow] {
+        (accountUsage[owner(of: session).id] ?? session.usage).map { $0.current(at: date) }
     }
 
     func theme(of account: ClaudeAccount) -> AccountTheme {
@@ -288,11 +321,12 @@ final class AppModel {
     }
 
     func otherAccounts(than account: ClaudeAccount) -> [ClaudeAccount] {
-        accounts.filter { $0 != account }
+        let identity = accountInfo[account.id]?.identity
+        return accounts.filter { $0 != account && (identity == nil || accountInfo[$0.id]?.identity != identity) }
     }
 
     func canHandOff(_ session: Session) -> Bool {
-        accounts.count > 1 && (session.status == .dormant || (session.sessionID != nil && !session.isBusy))
+        !otherAccounts(than: owner(of: session)).isEmpty && (session.status == .dormant || (session.sessionID != nil && !session.isBusy))
     }
 
     func handOff(_ session: Session, to account: ClaudeAccount) -> Session? {
@@ -436,7 +470,8 @@ final class AppModel {
     func observe(_ session: Session) {
         session.onUsage = { [weak self, weak session] windows in
             guard let self, let session else { return }
-            recordUsage(windows, configDirectory: session.configuration.configDirectory)
+            self.record(windows, for: self.owner(of: session))
+            self.publishUsage(windows, configDirectory: session.configuration.configDirectory)
         }
         session.onMoment = { [weak self, weak session] moment in
             guard let self, let session else { return }
@@ -715,7 +750,7 @@ struct HandOffButtons: View {
 
     var body: some View {
         ForEach(model.otherAccounts(than: model.owner(of: session))) { account in
-            Button(model.name(of: account)) { window.handOff(session, to: account) }
+            Button(model.handOffTitle(for: account)) { window.handOff(session, to: account) }
         }
     }
 }
@@ -743,10 +778,10 @@ struct RecentSessionMenu: View {
     var body: some View {
         Menu("Continue in Another Account") {
             ForEach(model.otherAccounts(than: window.account)) { account in
-                Button(model.name(of: account)) { window.handOff(past, to: account) }
+                Button(model.handOffTitle(for: account)) { window.handOff(past, to: account) }
             }
         }
-        .disabled(model.accounts.count < 2)
+        .disabled(model.otherAccounts(than: window.account).isEmpty)
     }
 }
 
@@ -797,7 +832,12 @@ struct AccountList: View {
                         done()
                     } label: {
                         HStack(spacing: 8) {
-                            AccountLabel(model: model, account: account)
+                            AccountLabel(model: model, account: account, showsUsage: true)
+                            if let other = model.sameAccount(as: account) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.orange)
+                                    .help("Signed in to the same account as \(other.folderName). Sign this folder in to another account to use them side by side.")
+                            }
                             StatusDot(attention: model.attention(of: account))
                                 .frame(width: 10)
                             Image(systemName: "checkmark")
@@ -843,7 +883,7 @@ struct AccountList: View {
             .buttonStyle(.plain)
         }
         .padding(8)
-        .frame(width: 320)
+        .frame(width: 340)
     }
 }
 
@@ -881,6 +921,7 @@ struct ThemePicker: View {
 struct AccountLabel: View {
     let model: AppModel
     let account: ClaudeAccount
+    var showsUsage = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -892,6 +933,11 @@ struct AccountLabel: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .truncationMode(.head)
+                if showsUsage, !UsageView.shown(model.usage(of: account)).isEmpty {
+                    UsageView(windows: model.usage(of: account), showsPercent: true)
+                        .padding(.top, 3)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

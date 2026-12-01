@@ -150,6 +150,7 @@
 "Send (Return)" = "Enviar (Return)";
 "Send a message to continue this session…" = "Mandá un mensaje para retomar esta sesión…";
 "Show changes and the pull request" = "Mostrar los cambios y el pull request";
+"Signed in to the same account as %@. Sign this folder in to another account to use them side by side." = "Tiene la sesión iniciada en la misma cuenta que %@. Iniciá sesión con otra cuenta en esta carpeta para usarlas en paralelo.";
 "Skip" = "Omitir";
 "Something is still running in the background" = "Algo sigue corriendo en segundo plano";
 "Start" = "Empezar";
