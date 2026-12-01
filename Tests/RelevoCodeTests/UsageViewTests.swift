@@ -3,6 +3,7 @@ import Testing
 @testable import RelevoCode
 @testable import RelevoCodeApp
 
+@MainActor
 @Suite struct UsageViewTests {
     let now = Calendar.current.date(bySettingHour: 10, minute: 0, second: 0, of: .now)!
 
