@@ -179,6 +179,7 @@
 "This session's folder doesn't exist anymore." = "La carpeta de esta sesión ya no existe.";
 "Uncommitted" = "Sin commitear";
 "Unread" = "Sin leer";
+"until %@" = "hasta %@";
 "Updated todos" = "Tareas actualizadas";
 "Used %lld tools" = "Se usaron %lld herramientas";
 "Used a tool" = "Usó una herramienta";

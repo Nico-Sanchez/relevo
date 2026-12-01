@@ -1064,28 +1064,62 @@ struct UsageView: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
+    static func limitEnd(of window: UsageWindow, now: Date = .now) -> String? {
+        guard window.utilization >= 100, let reset = window.resetsAt, reset > now else { return nil }
+        let time = Calendar.current.isDate(reset, inSameDayAs: now)
+            ? reset.formatted(date: .omitted, time: .shortened)
+            : reset.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+        return String(localized: "until \(time)")
+    }
+
     var body: some View {
-        HStack(spacing: 10) {
-            ForEach(Self.shown(windows)) { window in
-                HStack(spacing: 4) {
-                    Text(Self.name(of: window))
-                        .foregroundStyle(.secondary)
-                        .fixedSize()
-                    Gauge(value: min(window.utilization, 100), in: 0...100) {}
-                        .gaugeStyle(.accessoryLinearCapacity)
-                        .tint(window.utilization >= 80 ? .red : window.utilization >= 50 ? .orange : .green)
-                        .frame(width: showsPercent ? 30 : 44)
-                    if showsPercent {
-                        Text(verbatim: "\(Int(window.utilization))%")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .fixedSize()
-                    }
+        TimelineView(.explicit([.now] + Self.shown(windows).compactMap(\.resetsAt).filter { $0 > .now }.sorted())) { context in
+            let current = Self.shown(windows).map { $0.current(at: context.date) }
+            let line = HStack(spacing: 10) {
+                ForEach(current) { window in
+                    HStack(spacing: 4) { cells(for: window, now: context.date) }
                 }
-                .font(.caption)
-                .help(Self.help(for: window))
+            }
+            Group {
+                if showsPercent {
+                    ViewThatFits(in: .horizontal) {
+                        line
+                        Grid(alignment: .leading, horizontalSpacing: 4, verticalSpacing: 2) {
+                            ForEach(current) { window in
+                                GridRow { cells(for: window, now: context.date) }
+                            }
+                        }
+                    }
+                } else {
+                    line
+                }
+            }
+            .font(.caption)
+        }
+    }
+
+    private func cells(for window: UsageWindow, now: Date) -> some View {
+        Group {
+            Text(Self.name(of: window))
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            Gauge(value: min(window.utilization, 100), in: 0...100) {}
+                .gaugeStyle(.accessoryLinearCapacity)
+                .tint(window.utilization >= 80 ? .red : window.utilization >= 50 ? .orange : .green)
+                .frame(width: showsPercent ? 30 : 44)
+            if let end = Self.limitEnd(of: window, now: now) {
+                Text(end)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+            } else if showsPercent {
+                Text(verbatim: "\(Int(window.utilization))%")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
             }
         }
+        .help(Self.help(for: window))
     }
 }
 
