@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .executable(name: "Relevo", targets: ["Relevo"]),
         .executable(name: "RelevoCode", targets: ["RelevoCodeApp"]),
+        .executable(name: "relevo-ci", targets: ["RelevoCIServer"]),
     ],
     targets: [
         .target(
@@ -35,6 +36,10 @@ let package = Package(
             dependencies: ["RelevoCore", "RelevoUI"]
         ),
         .target(name: "RelevoCI"),
+        .executableTarget(
+            name: "RelevoCIServer",
+            dependencies: ["RelevoCI"]
+        ),
         .testTarget(
             name: "RelevoCITests",
             dependencies: ["RelevoCI"]
