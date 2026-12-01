@@ -89,12 +89,25 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         try "notes\n".write(to: folder.appending(path: "notes.txt"), atomically: true, encoding: .utf8)
 
-        #expect(!GitDiff.isRepository(folder, environment: [:]))
+        #expect(!GitDiff.isRepository(folder))
         for scope in DiffScope.allCases {
             #expect(throws: NotAGitRepository.self) { try GitDiff.load(in: folder, scope: scope, environment: [:]) }
         }
 
         _ = try Git(directory: folder, environment: [:]).run(["init", "-q"])
-        #expect(GitDiff.isRepository(folder, environment: [:]))
+        #expect(GitDiff.isRepository(folder))
+    }
+
+    @Test func knowsWhetherAFolderIsInsideARepository() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let nested = folder.appending(path: "Sources/App")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+
+        #expect(!GitDiff.isRepository(nested))
+
+        try FileManager.default.createDirectory(at: folder.appending(path: ".git"), withIntermediateDirectories: true)
+        #expect(GitDiff.isRepository(folder))
+        #expect(GitDiff.isRepository(nested))
     }
 }

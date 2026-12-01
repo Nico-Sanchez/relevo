@@ -61,18 +61,158 @@ let transcriptLines = [
         #expect(SessionLibrary.recent(in: pools, limit: 1).map(\.id) == ["newer"])
     }
 
+    @Test func keepsOnlySessionsWorthContinuing() {
+        func past(_ id: String, _ path: String) -> PastSession {
+            PastSession(id: id, file: URL(filePath: "/x"), directory: URL(filePath: path), title: id, lastActivity: .now, branch: nil)
+        }
+        let sessions = [
+            past("live", "/work/app"),
+            past("archived", "/work/app"),
+            past("open-in-desktop", "/work/app/.claude/worktrees/fix"),
+            past("probe", "/private/tmp/claude-501/scratch/proto"),
+            past("test", "/var/folders/6z/T/relevo-live-1"),
+            past("gone", "/work/removed-worktree"),
+        ]
+        let desktop = [
+            "archived": DesktopSession(title: nil, isArchived: true),
+            "open-in-desktop": DesktopSession(title: nil, isArchived: false),
+        ]
+
+        let kept = SessionLibrary.relevant(sessions, desktop: desktop) { $0.path != "/work/removed-worktree" }
+
+        #expect(kept.map(\.id) == ["live", "open-in-desktop"])
+    }
+
+    @Test func namesTheRepositoryAndWorktreeOfASession() {
+        let worktree = PastSession(id: "a", file: URL(filePath: "/x"), directory: URL(filePath: "/work/vertex/.claude/worktrees/fix-login"), title: "", lastActivity: .now, branch: nil)
+        let plain = PastSession(id: "b", file: URL(filePath: "/x"), directory: URL(filePath: "/work/relevo"), title: "", lastActivity: .now, branch: nil)
+
+        #expect(worktree.repositoryName == "vertex")
+        #expect(worktree.worktreeName == "fix-login")
+        #expect(worktree.projectName == "vertex · fix-login")
+        #expect(plain.repositoryName == "relevo")
+        #expect(plain.worktreeName == nil)
+        #expect(plain.projectName == "relevo")
+    }
+
     @Test func readsDesktopsSessionsByTheirCLIIdentifier() throws {
         let root = try temporaryFolder()
         let folder = root.appending(path: "account/org")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try #"{"cliSessionId":"abc","title":"Dependabot alerts","isArchived":false}"#.write(to: folder.appending(path: "local_1.json"), atomically: true, encoding: .utf8)
         try #"{"cliSessionId":"def","isArchived":true}"#.write(to: folder.appending(path: "local_2.json"), atomically: true, encoding: .utf8)
+        try """
+            {"cliSessionId":"ghi","title":"Invoices","isArchived":false,
+             "prs":[{"prNumber":4,"url":"https://github.com/a/b/pull/4","state":"MERGED"},
+                    {"prNumber":5,"url":"https://github.com/a/b/pull/5","state":"OPEN"},
+                    {"prNumber":6,"url":"https://github.com/a/b/pull/6","state":"QUEUED"}],
+             "turnWrapUp":{"description":"Done.","needsUser":"Which priority?"},
+             "lastTurnEdgeAt":2000000,"lastFocusedAt":1000000}
+            """.write(to: folder.appending(path: "local_3.json"), atomically: true, encoding: .utf8)
+        try #"{"cliSessionId":"jkl","isArchived":false,"turnWrapUp":{"description":"Done.","needsUser":""}}"#.write(to: folder.appending(path: "local_4.json"), atomically: true, encoding: .utf8)
         try "{}".write(to: folder.appending(path: "other.json"), atomically: true, encoding: .utf8)
 
         let sessions = SessionLibrary.desktopSessions(in: root)
-        #expect(sessions["abc"] == DesktopSession(title: "Dependabot alerts", isArchived: false))
+        #expect(sessions["abc"] == DesktopSession(title: "Dependabot alerts", isArchived: false, accountUUID: "account"))
         #expect(sessions["def"]?.isArchived == true)
-        #expect(sessions.count == 2)
+        #expect(sessions["ghi"] == DesktopSession(
+            title: "Invoices", isArchived: false,
+            pullRequests: ["https://github.com/a/b/pull/4": .merged, "https://github.com/a/b/pull/5": .open],
+            question: "Which priority?",
+            lastTurnEnded: Date(timeIntervalSince1970: 2_000), lastFocused: Date(timeIntervalSince1970: 1_000),
+            accountUUID: "account"
+        ))
+        #expect(sessions["jkl"]?.question == nil)
+        #expect(sessions.count == 4)
+    }
+
+    func account(uuid: String?, ran sessions: [String: Date]) throws -> ClaudeAccount {
+        let folder = try temporaryFolder()
+        if let uuid {
+            try #"{"oauthAccount":{"accountUuid":"\#(uuid)","emailAddress":"ana@example.com"}}"#
+                .write(to: folder.appending(path: ".claude.json"), atomically: true, encoding: .utf8)
+        }
+        for (id, date) in sessions {
+            let environment = folder.appending(path: "session-env/\(id)")
+            try FileManager.default.createDirectory(at: environment, withIntermediateDirectories: true)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: environment.path)
+        }
+        return ClaudeAccount(configDirectory: folder)
+    }
+
+    @Test func readsAnAccountsIdentityAndTheSessionsItRan() throws {
+        let account = try account(uuid: "uuid-a", ran: ["s1": Date(timeIntervalSince1970: 1_000)])
+
+        #expect(account.accountUUID() == "uuid-a")
+        #expect(account.sessionRuns() == ["s1": Date(timeIntervalSince1970: 1_000)])
+        #expect(try self.account(uuid: nil, ran: [:]).accountUUID() == nil)
+    }
+
+    @Test func givesEachSessionToTheAccountThatOwnsIt() throws {
+        let main = try account(uuid: "uuid-main", ran: ["ran-in-both": Date(timeIntervalSince1970: 1_000), "ran-in-main": .now])
+        let second = try account(uuid: "uuid-second", ran: ["ran-in-both": Date(timeIntervalSince1970: 2_000), "moved": .now])
+        let desktop = [
+            "desktop-second": DesktopSession(title: nil, isArchived: false, accountUUID: "uuid-second"),
+            "desktop-unknown": DesktopSession(title: nil, isArchived: false, accountUUID: "uuid-elsewhere"),
+        ]
+
+        let owners = SessionOwners.resolve(
+            ["ran-in-both", "ran-in-main", "moved", "desktop-second", "desktop-unknown", "unknown", "assigned-to-gone"],
+            accounts: [main, second],
+            assigned: ["moved": main.id, "assigned-to-gone": "/nowhere"],
+            desktop: desktop
+        )
+
+        #expect(owners == [
+            "ran-in-both": second.id,
+            "ran-in-main": main.id,
+            "moved": main.id,
+            "desktop-second": second.id,
+            "desktop-unknown": main.id,
+            "unknown": main.id,
+            "assigned-to-gone": main.id,
+        ])
+    }
+
+    @Test func noticesAQuestionStillWaitingForAnAnswer() throws {
+        let question = #"{"type":"assistant","cwd":"/work/app","message":{"id":"msg_9","role":"assistant","content":[{"type":"tool_use","id":"toolu_9","name":"AskUserQuestion","input":{}}]}}"#
+        let answer = #"{"type":"user","cwd":"/work/app","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_9","content":"Option A"}]}}"#
+        let title = #"{"type":"custom-title","customTitle":"Login bug"}"#
+
+        let waiting = try writeTranscript(Array(transcriptLines.prefix(4)) + [question, title], named: "waiting")
+        let answered = try writeTranscript(Array(transcriptLines.prefix(4)) + [question, answer], named: "answered")
+
+        #expect(SessionLibrary.summary(of: waiting, lastActivity: .distantPast)?.awaitsAnswer == true)
+        #expect(SessionLibrary.summary(of: answered, lastActivity: .distantPast)?.awaitsAnswer == false)
+        #expect(SessionLibrary.summary(of: try writeTranscript(transcriptLines), lastActivity: .distantPast)?.awaitsAnswer == false)
+    }
+
+    @Test func showsTheMostActivePullRequestStateWithTheCount() {
+        let mixed = PullRequestBadge([.merged, .open, .closed])
+
+        #expect(PullRequestBadge([PullRequestState]()) == nil)
+        #expect(PullRequestBadge([.merged])?.count == 1)
+        #expect(mixed?.state == .open)
+        #expect(mixed?.count == 3)
+        #expect(PullRequestBadge([.closed, .merged])?.state == .merged)
+    }
+
+    @Test func flagsSessionsWaitingOnYouOrFinishedSinceYouLooked() {
+        let past = PastSession(id: "a", file: URL(filePath: "/x"), directory: URL(filePath: "/work/app"), title: "", lastActivity: .now, branch: nil)
+        var waiting = past
+        waiting.awaitsAnswer = true
+        let ended = Date(timeIntervalSince1970: 2_000)
+        func desktop(question: String? = nil, focused: Date?) -> DesktopSession {
+            DesktopSession(title: nil, isArchived: false, question: question, lastTurnEnded: ended, lastFocused: focused)
+        }
+
+        #expect(past.attention(desktop: nil, seen: nil) == nil)
+        #expect(waiting.attention(desktop: nil, seen: .now) == .waiting)
+        #expect(past.attention(desktop: desktop(question: "Which?", focused: .now), seen: .now) == .waiting)
+        #expect(past.attention(desktop: desktop(focused: Date(timeIntervalSince1970: 1_000)), seen: nil) == .unread)
+        #expect(past.attention(desktop: desktop(focused: nil), seen: nil) == .unread)
+        #expect(past.attention(desktop: desktop(focused: Date(timeIntervalSince1970: 3_000)), seen: nil) == nil)
+        #expect(past.attention(desktop: desktop(focused: nil), seen: Date(timeIntervalSince1970: 3_000)) == nil)
     }
 
     @Test func rebuildsTheConversationFromATranscript() throws {
@@ -136,15 +276,18 @@ let transcriptLines = [
         #expect(session.accountName == "ana@personal")
     }
 
-    @Test func continuesALiveSessionInAnotherAccountAsACopy() throws {
+    @Test func continuesALiveSessionInAnotherAccount() throws {
         let live = Session(configuration: SessionConfiguration(directory: URL(filePath: "/work/app"), permissionMode: "acceptEdits"), accountName: "work")
-        #expect(live.continuation(configDirectory: nil, accountName: "x") == nil)
+        #expect(live.continuation(configDirectory: nil, accountName: "x", fork: false) == nil)
 
         live.apply(.sessionStarted(sessionID: "live-1", model: nil, permissionMode: nil, directory: "/work/app/.claude/worktrees/w1"))
         live.append(.user("Ship it"))
         live.apply(.assistant(messageID: "m", blocks: [.toolUse(id: "t", name: "Bash", input: .object([:]))]))
-        let copy = try #require(live.continuation(configDirectory: URL(filePath: "/Users/ana/.claude-personal"), accountName: "personal"))
+        let copy = try #require(live.continuation(configDirectory: URL(filePath: "/Users/ana/.claude-personal"), accountName: "personal", fork: true))
+        let moved = try #require(live.continuation(configDirectory: URL(filePath: "/Users/ana/.claude-personal"), accountName: "personal", fork: false))
 
+        #expect(!moved.configuration.fork)
+        #expect(moved.configuration.arguments.suffix(2) == ["--resume", "live-1"])
         #expect(copy.status == .dormant)
         #expect(copy.accountName == "personal")
         #expect(copy.configuration.resume == "live-1")

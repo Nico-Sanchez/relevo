@@ -4,22 +4,39 @@ public struct AccountInfo: Sendable, Equatable {
     public let email: String?
     public let organization: String?
     public let subscription: String?
+    public var organizationID: String? = nil
+
+    public var identity: String? {
+        email.map { "\($0.lowercased()) \(organizationID ?? organization ?? "")" }
+    }
 }
 
-public struct ModelOption: Sendable, Equatable, Identifiable {
+public struct ModelOption: Sendable, Equatable, Identifiable, Codable {
     public let value: String
     public let displayName: String
     public let description: String?
     public let effortLevels: [String]
+    public let resolvedModel: String?
 
-    public init(value: String, displayName: String, description: String?, effortLevels: [String]) {
+    public init(value: String, displayName: String, description: String?, effortLevels: [String], resolvedModel: String? = nil) {
         self.value = value
         self.displayName = displayName
         self.description = description
         self.effortLevels = effortLevels
+        self.resolvedModel = resolvedModel
     }
 
     public var id: String { value }
+}
+
+public struct AppliedSettings: Sendable, Equatable {
+    public let model: String?
+    public let effort: String?
+
+    public init(model: String?, effort: String?) {
+        self.model = model
+        self.effort = effort
+    }
 }
 
 public struct SessionInfo: Sendable, Equatable {
@@ -37,9 +54,58 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     public let description: String?
     public let suggestions: [JSONValue]
     public let toolUseID: String?
+    public var hookReason: String? = nil
 
     public var allowsEditsForSession: Bool {
         suggestions.contains { $0["type"]?.string == "setMode" && $0["mode"]?.string == "acceptEdits" }
+    }
+
+    public var questions: [Question]? {
+        guard toolName == "AskUserQuestion", let questions = input["questions"]?.array else { return nil }
+        let parsed = questions.compactMap(Question.init)
+        return parsed.isEmpty ? nil : parsed
+    }
+}
+
+public struct Question: Sendable, Equatable {
+    public struct Option: Sendable, Equatable {
+        public let label: String
+        public let description: String?
+    }
+
+    public let question: String
+    public let header: String?
+    public let options: [Option]
+    public let multiSelect: Bool
+
+    init?(_ value: JSONValue) {
+        guard let question = value["question"]?.string else { return nil }
+        self.question = question
+        header = value["header"]?.string
+        options = (value["options"]?.array ?? []).compactMap { option in
+            option["label"]?.string.map { Option(label: $0, description: option["description"]?.string) }
+        }
+        multiSelect = value["multiSelect"]?.bool ?? false
+    }
+
+    public func answer(choosing labels: Set<String>, other: String?) -> String? {
+        let chosen = options.map(\.label).filter(labels.contains)
+        let written = other?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let parts = multiSelect ? chosen + [written] : [written.isEmpty ? chosen.first ?? "" : written]
+        let answer = parts.filter { !$0.isEmpty }.joined(separator: ", ")
+        return answer.isEmpty ? nil : answer
+    }
+}
+
+public struct RunningTask: Sendable, Equatable, Identifiable {
+    public let id: String
+    public let description: String
+    public let kind: String?
+
+    public init(id: String, description: String, kind: String?) {
+        self.id = id
+        self.description = description
+        self.kind = kind
     }
 }
 
@@ -55,10 +121,15 @@ public enum ContentBlock: Sendable, Equatable {
     case toolUse(id: String, name: String, input: JSONValue)
 }
 
-public struct UsageWindow: Sendable, Equatable, Identifiable {
+public struct UsageWindow: Sendable, Equatable, Identifiable, Codable {
     public let id: String
     public let utilization: Double
     public let resetsAt: Date?
+
+    public func current(at date: Date) -> UsageWindow {
+        guard let resetsAt, resetsAt <= date else { return self }
+        return UsageWindow(id: id, utilization: 0, resetsAt: nil)
+    }
 }
 
 public struct TurnResult: Sendable, Equatable {
@@ -80,6 +151,10 @@ public enum Incoming: Sendable, Equatable {
     case toolResult(toolUseID: String, content: String, isError: Bool, patch: [DiffHunk])
     case permissionRequest(PermissionRequest)
     case usage([UsageWindow])
+    case backgroundTasks([RunningTask])
+    case hook(HookEvent)
+    case hookStarted(id: String, name: String)
+    case hookFinished(id: String, event: HookEvent?)
     case result(TurnResult)
     case exited(status: Int32, message: String)
     case ignored
@@ -108,7 +183,11 @@ public enum Wire {
                   let id = message["message"]?["id"]?.string else { return .ignored }
             return .assistant(messageID: id, blocks: content.compactMap(block))
         case "user":
-            return toolResult(message)
+            let result = toolResult(message)
+            guard result == .ignored, message["isSynthetic"]?.bool == true || message["isMeta"]?.bool == true,
+                  let text = History.userText(message["message"]?["content"]),
+                  let event = Hooks.reprompt(fromUserText: text) else { return result }
+            return .hook(event)
         case "rate_limit_event":
             return usage(message["rate_limit_info"]?["unifiedWindows"])
         case "result":
@@ -123,6 +202,11 @@ public enum Wire {
         }
     }
 
+    public static func appliedSettings(from payload: JSONValue) -> AppliedSettings? {
+        guard let applied = payload["applied"] else { return nil }
+        return AppliedSettings(model: applied["model"]?.string, effort: applied["effort"]?.string)
+    }
+
     public static func sessionInfo(from payload: JSONValue) -> SessionInfo {
         let account = payload["account"].map {
             AccountInfo(email: $0["email"]?.string, organization: $0["organization"]?.string, subscription: $0["subscriptionType"]?.string)
@@ -133,7 +217,8 @@ public enum Wire {
                 value: value,
                 displayName: model["displayName"]?.string ?? value,
                 description: model["description"]?.string,
-                effortLevels: (model["supportedEffortLevels"]?.array ?? []).compactMap(\.string)
+                effortLevels: (model["supportedEffortLevels"]?.array ?? []).compactMap(\.string),
+                resolvedModel: model["resolvedModel"]?.string
             )
         }
         return SessionInfo(
@@ -154,7 +239,8 @@ public enum Wire {
             input: request["input"] ?? .object([:]),
             description: request["description"]?.string,
             suggestions: request["permission_suggestions"]?.array ?? [],
-            toolUseID: request["tool_use_id"]?.string
+            toolUseID: request["tool_use_id"]?.string,
+            hookReason: request["decision_reason_type"]?.string == "hook" ? request["decision_reason"]?.string : nil
         ))
     }
 
@@ -170,6 +256,19 @@ public enum Wire {
             return .status(message["status"]?.string)
         case "task_summary":
             return .taskSummary(message["detail"]?.string)
+        case "background_tasks_changed":
+            return .backgroundTasks((message["tasks"]?.array ?? []).compactMap { task in
+                guard let id = task["task_id"]?.string else { return nil }
+                return RunningTask(id: id, description: task["description"]?.string ?? id, kind: task["task_type"]?.string)
+            })
+        case "informational":
+            return Hooks.informational(message).map(Incoming.hook) ?? .ignored
+        case "hook_started":
+            guard let id = message["hook_id"]?.string else { return .ignored }
+            return .hookStarted(id: id, name: message["hook_name"]?.string ?? message["hook_event"]?.string ?? "")
+        case "hook_response":
+            guard let id = message["hook_id"]?.string else { return .ignored }
+            return .hookFinished(id: id, event: Hooks.response(message))
         default:
             return .ignored
         }
@@ -253,6 +352,13 @@ public enum Wire {
                 "updatedInput": request.input.any,
                 "updatedPermissions": request.suggestions.filter { $0["type"]?.string == "setMode" }.map(\.any),
             ]
+        case .answer(let answers):
+            var input = request.input
+            if case .object(var fields) = input {
+                fields["answers"] = .object(answers.mapValues(JSONValue.string))
+                input = .object(fields)
+            }
+            response = ["behavior": "allow", "updatedInput": input.any]
         case .deny(let reason):
             response = ["behavior": "deny", "message": reason]
         }
@@ -263,5 +369,6 @@ public enum Wire {
 public enum PermissionDecision: Sendable, Equatable {
     case allow
     case allowEditsForSession
+    case answer([String: String])
     case deny(String)
 }

@@ -32,13 +32,20 @@ public struct NotAGitRepository: Error {
 }
 
 public enum GitDiff {
-    public static func isRepository(_ directory: URL, environment: [String: String]) -> Bool {
-        let output = try? Git(directory: directory, environment: environment).run(["rev-parse", "--is-inside-work-tree"])
-        return output?.trimmingCharacters(in: .whitespacesAndNewlines) == "true"
+    public static func isRepository(_ directory: URL) -> Bool {
+        var components = directory.standardizedFileURL.pathComponents
+        while !components.isEmpty {
+            let folder = URL(filePath: NSString.path(withComponents: components + [".git"]))
+            if FileManager.default.fileExists(atPath: folder.path) {
+                return true
+            }
+            components.removeLast()
+        }
+        return false
     }
 
     public static func load(in directory: URL, scope: DiffScope, environment: [String: String]) throws -> DiffResult {
-        guard isRepository(directory, environment: environment) else { throw NotAGitRepository() }
+        guard isRepository(directory) else { throw NotAGitRepository() }
         let git = Git(directory: directory, environment: environment)
         var base: String?
         let target: String

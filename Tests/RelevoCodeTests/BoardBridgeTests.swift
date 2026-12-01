@@ -198,58 +198,90 @@ import Testing
 }
 
 @MainActor
-@Suite(.serialized) struct OpenLinkTests {
+@Suite struct OpenLinkTests {
     func loadedModel() -> AppModel {
-        let model = AppModel()
+        let model = AppModel(defaults: UserDefaults(suiteName: "relevo-tests-\(UUID().uuidString)")!)
         model.executable = URL(filePath: "/usr/bin/false")
-        model.isLoaded = true
         return model
     }
 
-    @Test func opensASessionThatRunsNothingUntilTheFirstMessage() throws {
+    func temporaryFolder() throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    func link(_ folder: URL, account: String = "~/.claude", prompt: String) -> URL {
+        URL(string: "relevo-code://new?account=\(account)&folder=\(folder.path)&prompt=\(prompt)")!
+    }
+
+    @Test func opensASessionThatRunsNothingUntilTheFirstMessage() throws {
+        let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let model = loadedModel()
-        let remembered = model.lastPermissionMode
         model.lastPermissionMode = "bypassPermissions"
-        defer { model.lastPermissionMode = remembered }
 
-        model.openLink(URL(string: "relevo-code://new?account=~/.claude&folder=\(folder.path)&prompt=Fix%20it")!)
+        let session = try model.openLink(link(folder, prompt: "Fix%20it"))
 
-        let session = try #require(model.sessions.first)
-        #expect(model.sessions.count == 1)
+        #expect(model.sessions.map(\.id) == [session.id])
         #expect(session.status == .dormant)
         #expect(session.sessionID == nil)
         #expect(session.permissionMode == "default")
         #expect(session.configuration.configDirectory == nil)
         #expect(session.workingDirectory.path == folder.standardizedFileURL.path)
         #expect(model.drafts[session.id] == "Fix it")
-        #expect(model.linkProblem == nil)
+        model.close(session)
+    }
+
+    @Test func startsNothingForAnUnknownAccount() {
+        let model = loadedModel()
+
+        #expect(throws: NewSessionLink.Problem.unknownAccount("/nowhere")) {
+            try model.openLink(URL(string: "relevo-code://new?account=%2Fnowhere&folder=%2Ftmp&prompt=x")!)
+        }
+        #expect(model.sessions.isEmpty)
+    }
+
+    @Test func showsTheSessionInTheWindowOrWhyItCouldNot() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = loadedModel()
+        let window = WindowModel(app: model, accountID: ClaudeAccount.standard.id)
+        window.showingNewSession = true
+
+        window.show(link: link(folder, prompt: "x"))
+        let session = try #require(model.sessions.first)
+        #expect(window.selection == .open(session.id))
+        #expect(!window.showingNewSession)
+        #expect(window.linkProblem == nil)
+
+        window.show(link: link(folder, account: "%2Fnowhere", prompt: "x"))
+        #expect(model.sessions.count == 1)
+        #expect(window.linkProblem != nil)
         model.close(session)
     }
 
     @Test func keepsAPrefilledPromptWhileAnotherSessionIsShown() async throws {
         _ = NSApplication.shared
-        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let model = loadedModel()
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: ContentView(model: model))
+        let window = WindowModel(app: model, accountID: ClaudeAccount.standard.id)
+        let nsWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        nsWindow.isReleasedWhenClosed = false
+        nsWindow.contentView = NSHostingView(rootView: ContentView(model: model, window: window))
         defer {
             model.sessions.forEach(model.close)
-            window.close()
+            nsWindow.close()
         }
 
-        model.openLink(URL(string: "relevo-code://new?account=~/.claude&folder=\(folder.path)&prompt=First")!)
+        window.show(link: link(folder, prompt: "First"))
         let first = try #require(model.sessions.first)
-        #expect(await composerText(in: window, becoming: "First") == "First")
-        model.openLink(URL(string: "relevo-code://new?account=~/.claude&folder=\(folder.path)&prompt=Second")!)
-        #expect(await composerText(in: window, becoming: "Second") == "Second")
-        model.selection = .open(first.id)
-        #expect(await composerText(in: window, becoming: "First") == "First")
+        #expect(await composerText(in: nsWindow, becoming: "First") == "First")
+        window.show(link: link(folder, prompt: "Second"))
+        #expect(await composerText(in: nsWindow, becoming: "Second") == "Second")
+        window.selection = .open(first.id)
+        #expect(await composerText(in: nsWindow, becoming: "First") == "First")
     }
 
     func composerText(in window: NSWindow, becoming expected: String) async -> String? {
@@ -265,23 +297,5 @@ import Testing
             try? await Task.sleep(for: .milliseconds(50))
         }
         return text
-    }
-
-    @Test func startsNothingForAnUnknownAccount() {
-        let model = loadedModel()
-
-        model.openLink(URL(string: "relevo-code://new?account=%2Fnowhere&folder=%2Ftmp&prompt=x")!)
-
-        #expect(model.sessions.isEmpty)
-        #expect(model.linkProblem != nil)
-    }
-
-    @Test func waitsForTheAccountsBeforeOpeningALink() {
-        let model = AppModel()
-
-        model.openLink(URL(string: "relevo-code://new?account=%2Fnowhere&folder=%2Ftmp")!)
-
-        #expect(model.sessions.isEmpty)
-        #expect(model.linkProblem == nil)
     }
 }

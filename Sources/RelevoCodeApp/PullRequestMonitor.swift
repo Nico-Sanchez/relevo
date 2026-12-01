@@ -50,7 +50,7 @@ final class PullRequestMonitor {
     convenience init(session: Session, environment: [String: String]) {
         self.init(
             directory: { session.workingDirectory },
-            isRepository: { GitDiff.isRepository($0, environment: environment) },
+            isRepository: { GitDiff.isRepository($0) },
             makeSource: { GitHubCLI(directory: $0, environment: environment) },
             canDeliver: { session.canSend },
             deliver: { session.sendAutomated($0.text, summary: $0.summary) }

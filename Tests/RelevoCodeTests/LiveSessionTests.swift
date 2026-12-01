@@ -117,6 +117,94 @@ struct LiveSessionTests {
         #expect(lastReply(session)?.lowercased().contains("received") == true)
     }
 
+    @Test func answersAQuestionFromClaude() async throws {
+        let (folder, token) = try makeFolder()
+        defer { cleanUp(folder, token: token) }
+        let session = try session(SessionConfiguration(directory: folder, configDirectory: account, model: "haiku"))
+        defer { session.stop() }
+        session.start()
+        try await waitUntil { session.status == .idle }
+
+        session.send("Use the AskUserQuestion tool to ask me exactly one question: 'Which color do you prefer?' with the options Red and Blue. After I answer, reply with only the color I chose, nothing else.")
+        try await waitUntil { session.pendingPermissions.first?.questions != nil }
+        let request = try #require(session.pendingPermissions.first)
+        let question = try #require(request.questions?.first)
+        session.respond(request, .answer([question.question: "Blue"]))
+        try await waitUntil { session.status == .idle }
+
+        #expect(lastReply(session)?.lowercased().contains("blue") == true, "\(lastReply(session) ?? "no reply")")
+    }
+
+    @Test func steersATurnWithAMessageSentWhileItWorks() async throws {
+        let (folder, token) = try makeFolder()
+        defer { cleanUp(folder, token: token) }
+        let session = try session(SessionConfiguration(directory: folder, configDirectory: account, model: "haiku", permissionMode: "acceptEdits"))
+        defer { session.stop() }
+        session.start()
+        try await waitUntil { session.status == .idle }
+
+        session.send("Use the Bash tool to run `sleep 6 && echo first-done`, then reply with exactly the word FIRST and nothing else.")
+        try await waitUntil {
+            if let request = session.pendingPermissions.first {
+                session.respond(request, .allow)
+            }
+            return session.items.contains { item in
+                if case .tool(let call) = item.kind { call.name == "Bash" } else { false }
+            }
+        }
+        session.send("Second message: after you are done, also reply with exactly the word SECOND.")
+        #expect(session.steering.count == 1)
+        try await waitUntil { session.status == .idle && session.steering.isEmpty }
+
+        #expect(lastReply(session)?.contains("SECOND") == true)
+    }
+
+    @Test func picksUpWhenABackgroundCommandFinishes() async throws {
+        let (folder, token) = try makeFolder()
+        defer { cleanUp(folder, token: token) }
+        let session = try session(SessionConfiguration(directory: folder, configDirectory: account, model: "haiku", permissionMode: "acceptEdits"))
+        defer { session.stop() }
+        session.start()
+        try await waitUntil { session.status == .idle }
+
+        session.send("Run `sleep 6 && echo bg-done` with the Bash tool in the background (run_in_background: true). Do not wait for it: reply with exactly STARTED right away. When it finishes, reply with exactly BG-DONE.")
+        try await waitUntil {
+            if let request = session.pendingPermissions.first {
+                session.respond(request, .allow)
+            }
+            return !session.backgroundTasks.isEmpty
+        }
+        try await waitUntil { session.backgroundTasks.isEmpty && session.status == .idle && lastReply(session)?.contains("BG-DONE") == true }
+    }
+
+    @Test func readsAnAccountsModelsAndEffortWithoutAnAPICall() async throws {
+        let environment = ShellEnvironment.load()
+        let executable = try #require(ShellEnvironment.claudeExecutable(in: environment))
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Caches/dev.nicosanchez.relevo.code/cli")
+
+        let found = try #require(await ModelCatalog.probe(
+            account: ClaudeAccount(configDirectory: account), environment: environment, executable: executable, folder: folder
+        ))
+
+        #expect(ModelCatalog.name(of: nil, in: found.models) != nil, "\(found.models.map(\.value))")
+        #expect(found.applied?.model?.hasPrefix("claude-") == true)
+        #expect(found.applied?.effort != nil)
+    }
+
+    @Test func namesASessionWithHaiku() async throws {
+        let environment = ShellEnvironment.load()
+        let executable = try #require(ShellEnvironment.claudeExecutable(in: environment))
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Caches/dev.nicosanchez.relevo.code/titles")
+
+        let title = try #require(await SessionTitle.generate(
+            for: "Me ayudas a setupear esto? https://thinkingmachines.ai/inkling-2-mini",
+            configDirectory: account, environment: environment, executable: executable, folder: folder
+        ))
+
+        #expect((1...8).contains(title.split(separator: " ").count), "\(title)")
+        #expect(!title.contains("http"), "\(title)")
+    }
+
     @Test func changesModelEffortAndModeWhileRunning() async throws {
         let (folder, token) = try makeFolder()
         defer { cleanUp(folder, token: token) }
