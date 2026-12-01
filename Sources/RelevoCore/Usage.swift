@@ -7,7 +7,6 @@ public enum SafeStorage {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "Claude Safe Storage",
-            kSecAttrAccount as String: "Claude",
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
