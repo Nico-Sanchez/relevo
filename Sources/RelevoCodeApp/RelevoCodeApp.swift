@@ -14,6 +14,7 @@ struct RelevoCodeApp: App {
         .handlesExternalEvents(matching: ["*"])
         .commands {
             WindowCommands(model: model)
+            TranscriptCommands()
         }
     }
 }
