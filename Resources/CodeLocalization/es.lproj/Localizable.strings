@@ -84,6 +84,7 @@
 "In the background" = "En segundo plano";
 "its base" = "su base";
 "Keeps the original untouched and continues in a new session. Use it when Claude Desktop or another account still has it open." = "Deja la original como está y sigue en una sesión nueva. Usalo cuando Claude Desktop u otra cuenta todavía la tiene abierta.";
+"Load Now" = "Cargar ahora";
 "Low" = "Bajo";
 "Manual" = "Manual";
 "Max" = "Máx";
@@ -106,6 +107,7 @@
 "None." = "Nada.";
 "not a collaborator" = "no es colaborador";
 "Not watching" = "Sin seguimiento";
+"Nothing runs in this folder until you send the first message. Loading the changes and the pull request runs git and gh in it." = "Nada corre en esta carpeta hasta que mandes el primer mensaje. Cargar los cambios y el pull request corre git y gh en ella.";
 "Open" = "Abiertas";
 "Open in a new window" = "Abrir en una ventana nueva";
 "Open in Desktop" = "Abierta en Desktop";
@@ -113,6 +115,7 @@
 "Open in Terminal" = "Abrir en la terminal";
 "Open pull request" = "Pull request abierto";
 "Open this session's folder in Ghostty" = "Abrir la carpeta de esta sesión en Ghostty";
+"Opened from a link" = "Abierta desde un link";
 "Orange" = "Naranja";
 "Other" = "Otra";
 "Pane" = "Panel";

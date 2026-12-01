@@ -18,8 +18,7 @@ enum SidePaneTab: String, CaseIterable, Identifiable {
 
 struct SidePane: View {
     let session: Session
-    let monitor: PullRequestMonitor?
-    let environment: [String: String]
+    let model: AppModel
     @AppStorage("sidePaneTab") private var tab = SidePaneTab.changes
 
     var body: some View {
@@ -33,14 +32,25 @@ struct SidePane: View {
             .labelsHidden()
             .padding(10)
             Divider()
-            switch tab {
-            case .changes:
-                ChangesView(session: session, environment: environment)
-            case .pullRequest:
-                if let monitor {
-                    PullRequestView(monitor: monitor)
-                } else {
-                    ContentUnavailableView("Not watching", systemImage: "arrow.triangle.pull")
+            if model.isHeld(session) {
+                ContentUnavailableView {
+                    Label("Opened from a link", systemImage: "link")
+                } description: {
+                    Text("Nothing runs in this folder until you send the first message. Loading the changes and the pull request runs git and gh in it.")
+                } actions: {
+                    Button("Load Now") { model.release(session) }
+                }
+                .frame(maxHeight: .infinity)
+            } else {
+                switch tab {
+                case .changes:
+                    ChangesView(session: session, environment: model.environment ?? [:], loadDiff: model.loadDiff)
+                case .pullRequest:
+                    if let monitor = model.monitors[session.id] {
+                        PullRequestView(monitor: monitor)
+                    } else {
+                        ContentUnavailableView("Not watching", systemImage: "arrow.triangle.pull")
+                    }
                 }
             }
         }
@@ -51,6 +61,7 @@ struct SidePane: View {
 struct ChangesView: View {
     let session: Session
     let environment: [String: String]
+    let loadDiff: @Sendable (URL, DiffScope, [String: String]) throws -> DiffResult
     @AppStorage("diffScope") private var scope = DiffScope.uncommitted
     @State private var result: DiffResult?
     @State private var problem: String?
@@ -124,7 +135,8 @@ struct ChangesView: View {
         }
         let scope = scope
         let environment = environment
-        let loaded = await Task.detached { Result { try GitDiff.load(in: directory, scope: scope, environment: environment) } }.value
+        let loadDiff = loadDiff
+        let loaded = await Task.detached { Result { try loadDiff(directory, scope, environment) } }.value
         switch loaded {
         case .success(let value):
             result = value

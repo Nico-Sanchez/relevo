@@ -1,4 +1,5 @@
 import AppKit
+import RelevoCI
 import RelevoCode
 import SwiftUI
 
@@ -36,6 +37,7 @@ final class AppModel {
     var executable: URL?
     var problem: String?
     var monitors: [Session.ID: PullRequestMonitor] = [:]
+    private(set) var held: Set<Session.ID> = []
     var seen: [String: Date]
     var owners: [String: String] = [:]
     var focusRequest: FocusRequest?
@@ -48,6 +50,8 @@ final class AppModel {
     @ObservationIgnored var isActive: () -> Bool = { NSApp?.isActive ?? false }
     @ObservationIgnored var activate: () -> Void = { NSApp?.activate() }
     @ObservationIgnored var titleMaker: ((String, ClaudeAccount) async -> String?)?
+    @ObservationIgnored var pullRequestSource: @Sendable (URL, [String: String]) -> any PullRequestSource = { GitHubCLI(directory: $0, environment: $1) }
+    @ObservationIgnored var loadDiff: @Sendable (URL, DiffScope, [String: String]) throws -> DiffResult = GitDiff.load(in:scope:environment:)
     private(set) var titles: [String: String]
     private(set) var catalogs: [String: [ModelOption]]
     private(set) var accountEfforts: [String: String]
@@ -197,7 +201,7 @@ final class AppModel {
         let link = try NewSessionLink(url)
         let (account, folder) = try link.resolve(in: accounts)
         let isRepository = FileManager.default.fileExists(atPath: folder.appending(path: ".git").path)
-        let session = newSession(in: folder, account: account, permissionMode: "default", worktree: isRepository)
+        let session = newSession(in: folder, account: account, permissionMode: "default", worktree: isRepository, held: true)
         drafts[session.id] = link.prompt
         return session
     }
@@ -384,7 +388,7 @@ final class AppModel {
         return session
     }
 
-    private func newSession(in folder: URL, account: ClaudeAccount, permissionMode: String, worktree: Bool) -> Session {
+    private func newSession(in folder: URL, account: ClaudeAccount, permissionMode: String, worktree: Bool, held: Bool = false) -> Session {
         let configuration = SessionConfiguration(
             directory: folder, configDirectory: account.configDirectory, permissionMode: permissionMode,
             worktree: worktree ? "session-\(UUID().uuidString.prefix(6).lowercased())" : nil
@@ -392,7 +396,7 @@ final class AppModel {
         let session = Session(
             configuration: configuration, accountName: name(of: account), environment: environment ?? [:], executable: executable, dormant: true
         )
-        show(session)
+        show(session, held: held)
         return session
     }
 
@@ -458,6 +462,7 @@ final class AppModel {
     func close(_ session: Session) {
         session.stop()
         monitors.removeValue(forKey: session.id)?.stop()
+        held.remove(session.id)
         if session.status != .dormant, let id = session.sessionID {
             assign(id, to: owner(of: session))
             if titles[id] == nil, let title = session.customTitle {
@@ -469,6 +474,10 @@ final class AppModel {
     }
 
     func observe(_ session: Session) {
+        session.onStart = { [weak self, weak session] in
+            guard let self, let session else { return }
+            self.release(session)
+        }
         session.onUsage = { [weak self, weak session] windows in
             guard let self, let session else { return }
             self.record(windows, for: self.owner(of: session))
@@ -552,10 +561,29 @@ final class AppModel {
         defaults.set(titles, forKey: "sessionTitles")
     }
 
-    private func show(_ session: Session) {
+    private func show(_ session: Session, held: Bool = false) {
         observe(session)
         sessions.insert(session, at: 0)
-        let monitor = PullRequestMonitor(session: session, environment: environment ?? [:])
+        if held {
+            self.held.insert(session.id)
+        } else {
+            watch(session)
+        }
+    }
+
+    func isHeld(_ session: Session) -> Bool {
+        held.contains(session.id)
+    }
+
+    func release(_ session: Session) {
+        guard held.remove(session.id) != nil else { return }
+        watch(session)
+    }
+
+    private func watch(_ session: Session) {
+        let environment = environment ?? [:]
+        let source = pullRequestSource
+        let monitor = PullRequestMonitor(session: session) { source($0, environment) }
         monitors[session.id] = monitor
         monitor.start()
     }

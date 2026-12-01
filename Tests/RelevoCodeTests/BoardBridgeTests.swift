@@ -202,6 +202,7 @@ import Testing
     func loadedModel() -> AppModel {
         let model = AppModel(defaults: UserDefaults(suiteName: "relevo-tests-\(UUID().uuidString)")!)
         model.executable = URL(filePath: "/usr/bin/false")
+        model.pullRequestSource = { _, _ in StubSource(nil) }
         return model
     }
 
@@ -215,10 +216,19 @@ import Testing
         URL(string: "relevo-code://new?account=\(account)&folder=\(folder.path)&prompt=\(prompt)")!
     }
 
+    func quietClaude(in folder: URL) throws -> URL {
+        let cli = folder.appending(path: "claude")
+        try "#!/bin/sh\nexec /bin/cat > /dev/null\n".write(to: cli, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli.path)
+        return cli
+    }
+
     @Test func opensASessionThatRunsNothingUntilTheFirstMessage() throws {
         let folder = try temporaryFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let bin = try temporaryFolder()
+        defer { [folder, bin].forEach { try? FileManager.default.removeItem(at: $0) } }
         let model = loadedModel()
+        model.executable = try quietClaude(in: bin)
         model.lastPermissionMode = "bypassPermissions"
 
         let session = try model.openLink(link(folder, prompt: "Fix%20it"))
@@ -230,7 +240,78 @@ import Testing
         #expect(session.configuration.configDirectory == nil)
         #expect(session.workingDirectory.path == folder.standardizedFileURL.path)
         #expect(model.drafts[session.id] == "Fix it")
+        #expect(model.isHeld(session))
+        #expect(model.monitors[session.id] == nil)
+
+        session.send("Fix it")
+
+        #expect(!model.isHeld(session))
+        #expect(model.monitors[session.id] != nil)
         model.close(session)
+    }
+
+    @Test func watchesAHeldSessionOnlyWhenAskedTo() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = loadedModel()
+        let session = try model.openLink(link(folder, prompt: "x"))
+
+        model.release(session)
+
+        #expect(!model.isHeld(session))
+        #expect(model.monitors[session.id] != nil)
+        #expect(session.status == .dormant)
+        model.close(session)
+    }
+
+    @Test func watchesOtherNewSessionsRightAway() throws {
+        let folder = try temporaryFolder()
+        let bin = try temporaryFolder()
+        defer { [folder, bin].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let model = loadedModel()
+        model.executable = try quietClaude(in: bin)
+
+        let session = model.startSession(in: folder, account: .standard, permissionMode: "default", worktree: false)
+
+        #expect(!model.isHeld(session))
+        #expect(model.monitors[session.id] != nil)
+        model.close(session)
+    }
+
+    @Test func runsNeitherGitNorGhInTheFolderBeforeTheFirstMessage() async throws {
+        _ = NSApplication.shared
+        let folder = try temporaryFolder()
+        let bin = try temporaryFolder()
+        defer { [folder, bin].forEach { try? FileManager.default.removeItem(at: $0) } }
+        try FileManager.default.createDirectory(at: folder.appending(path: ".git"), withIntermediateDirectories: true)
+        let model = loadedModel()
+        model.executable = try quietClaude(in: bin)
+        let ran = Ran()
+        model.pullRequestSource = { _, _ in
+            ran.record("gh")
+            return StubSource(nil)
+        }
+        model.loadDiff = { _, _, _ in
+            ran.record("git")
+            return DiffResult(files: [], base: nil)
+        }
+        UserDefaults.standard.set(true, forKey: "showingSidePane")
+        UserDefaults.standard.set(SidePaneTab.changes.rawValue, forKey: "sidePaneTab")
+        let window = WindowModel(app: model, accountID: ClaudeAccount.standard.id)
+        let nsWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 760), styleMask: [.titled], backing: .buffered, defer: false)
+        nsWindow.isReleasedWhenClosed = false
+        nsWindow.contentView = NSHostingView(rootView: ContentView(model: model, window: window))
+        defer {
+            model.sessions.forEach(model.close)
+            nsWindow.close()
+        }
+
+        window.show(link: link(folder, prompt: "Fix%20it"))
+        let session = try #require(model.sessions.first)
+        #expect(await ran.commands(in: nsWindow, becoming: ["gh", "git"], within: .seconds(2)) == [])
+
+        session.send("Fix it")
+        #expect(await ran.commands(in: nsWindow, becoming: ["gh", "git"], within: .seconds(5)) == ["gh", "git"])
     }
 
     @Test func startsNothingForAnUnknownAccount() {
@@ -297,5 +378,26 @@ import Testing
             try? await Task.sleep(for: .milliseconds(50))
         }
         return text
+    }
+}
+
+final class Ran: @unchecked Sendable {
+    private let lock = NSLock()
+    private var names: Set<String> = []
+
+    func record(_ name: String) {
+        lock.withLock { _ = names.insert(name) }
+    }
+
+    @MainActor
+    func commands(in window: NSWindow, becoming expected: Set<String>, within limit: Duration) async -> Set<String> {
+        let deadline = ContinuousClock.now + limit
+        var seen = lock.withLock { names }
+        while seen != expected, ContinuousClock.now < deadline {
+            window.contentView?.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(50))
+            seen = lock.withLock { names }
+        }
+        return seen
     }
 }

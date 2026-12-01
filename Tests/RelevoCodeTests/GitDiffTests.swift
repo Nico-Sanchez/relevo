@@ -84,6 +84,83 @@ import Testing
         #expect(branch.files[0].hunks.flatMap(\.lines).filter { $0.hasPrefix("+") || $0.hasPrefix("-") } == ["-two", "+TWO", "+three"])
     }
 
+    @Test func runsNothingTheRepositoryConfigures() throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let markers = root.appending(path: "markers")
+        try FileManager.default.createDirectory(at: markers, withIntermediateDirectories: true)
+        func leaving(_ marker: String) -> String { "sh -c 'touch \(markers.path)/\(marker); cat'" }
+        let environment = try isolatedEnvironment(in: root)
+        let inner = root.appending(path: "inner")
+        let repository = root.appending(path: "repository")
+        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: repository, withIntermediateDirectories: true)
+        let git = Git(directory: repository, environment: environment)
+        let submodule = Git(directory: repository.appending(path: "inner"), environment: environment)
+        func commit(_ git: Git) throws {
+            _ = try git.run(["-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-qm", "commit"])
+        }
+
+        let source = Git(directory: inner, environment: environment)
+        _ = try source.run(["init", "-q", "-b", "main"])
+        try "x\n".write(to: inner.appending(path: "x.txt"), atomically: true, encoding: .utf8)
+        try "x.txt filter=nested\n".write(to: inner.appending(path: ".gitattributes"), atomically: true, encoding: .utf8)
+        _ = try source.run(["add", "."])
+        try commit(source)
+        _ = try git.run(["init", "-q", "-b", "main"])
+        try "a\n".write(to: repository.appending(path: "a.txt"), atomically: true, encoding: .utf8)
+        try "b\n".write(to: repository.appending(path: "b.txt"), atomically: true, encoding: .utf8)
+        try "a.txt filter=hostile diff=hostile\nb.txt filter=a=b\n".write(to: repository.appending(path: ".gitattributes"), atomically: true, encoding: .utf8)
+        _ = try git.run(["add", "."])
+        _ = try git.run(["-c", "protocol.file.allow=always", "submodule", "add", "-q", "../inner", "inner"])
+        try commit(git)
+
+        _ = try git.run(["config", "core.fsmonitor", "touch \(markers.path)/fsmonitor; true"])
+        _ = try git.run(["config", "filter.hostile.clean", leaving("clean")])
+        _ = try git.run(["config", "filter.a=b.clean", leaving("clean-with-equals")])
+        _ = try git.run(["config", "diff.hostile.textconv", leaving("textconv")])
+        _ = try git.run(["config", "diff.external", leaving("external")])
+        _ = try git.run(["config", "diff.submodule", "diff"])
+        _ = try submodule.run(["config", "filter.nested.clean", leaving("submodule-clean")])
+        try "a\nchanged\n".write(to: repository.appending(path: "a.txt"), atomically: true, encoding: .utf8)
+        try "b\nchanged\n".write(to: repository.appending(path: "b.txt"), atomically: true, encoding: .utf8)
+        try "x\nchanged\n".write(to: repository.appending(path: "inner/x.txt"), atomically: true, encoding: .utf8)
+
+        for scope in DiffScope.allCases {
+            let result = try GitDiff.load(in: repository, scope: scope, environment: environment)
+            #expect(result.files.map(\.path) == ["a.txt", "b.txt"])
+        }
+        let ran = try FileManager.default.contentsOfDirectory(atPath: markers.path)
+        #expect(ran.sorted() == [])
+    }
+
+    @Test func keepsTheFiltersOfThePersonsOwnConfig() throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let marker = root.appending(path: "ran")
+        let environment = try isolatedEnvironment(in: root, global: "[filter \"lfs\"]\n\tclean = \"sh -c 'touch \(marker.path); cat'\"\n")
+        let repository = root.appending(path: "repository")
+        try FileManager.default.createDirectory(at: repository, withIntermediateDirectories: true)
+        let git = Git(directory: repository, environment: environment)
+        _ = try git.run(["init", "-q", "-b", "main"])
+        try "big.bin filter=lfs\n".write(to: repository.appending(path: ".gitattributes"), atomically: true, encoding: .utf8)
+        try "one\n".write(to: repository.appending(path: "big.bin"), atomically: true, encoding: .utf8)
+        _ = try git.run(["add", "."])
+        _ = try git.run(["-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-qm", "init"])
+        try FileManager.default.removeItem(at: marker)
+        try "two\n".write(to: repository.appending(path: "big.bin"), atomically: true, encoding: .utf8)
+
+        _ = try GitDiff.load(in: repository, scope: .uncommitted, environment: environment)
+
+        #expect(FileManager.default.fileExists(atPath: marker.path))
+    }
+
+    func isolatedEnvironment(in root: URL, global: String = "") throws -> [String: String] {
+        let file = root.appending(path: "gitconfig")
+        try global.write(to: file, atomically: true, encoding: .utf8)
+        return ProcessInfo.processInfo.environment.merging(["GIT_CONFIG_GLOBAL": file.path, "GIT_CONFIG_NOSYSTEM": "1"]) { $1 }
+    }
+
     @Test func recognisesAFolderThatIsNotARepository() throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

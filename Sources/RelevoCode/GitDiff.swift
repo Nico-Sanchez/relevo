@@ -46,7 +46,7 @@ public enum GitDiff {
 
     public static func load(in directory: URL, scope: DiffScope, environment: [String: String]) throws -> DiffResult {
         guard isRepository(directory) else { throw NotAGitRepository() }
-        let git = Git(directory: directory, environment: environment)
+        let git = try Git(directory: directory, environment: environment).withoutRepositoryFilters()
         var base: String?
         let target: String
         switch scope {
@@ -58,7 +58,9 @@ public enum GitDiff {
             base = reference
             target = try git.run(["merge-base", "HEAD", reference]).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        var files = parse(try git.run(["diff", "--no-color", "--no-ext-diff", "--find-renames", target]))
+        var files = parse(try git.run([
+            "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "--submodule=short", "--find-renames", target,
+        ]))
         let untracked = try git.run(["ls-files", "--others", "--exclude-standard", "-z"])
             .split(separator: "\0").prefix(100).map(String.init)
         files += untracked.map { addedFile($0, in: directory) }
@@ -145,13 +147,27 @@ public enum GitDiff {
 struct Git {
     let directory: URL
     let environment: [String: String]
+    var overrides: [(key: String, value: String)] = []
+
+    func withoutRepositoryFilters() throws -> Git {
+        let fields = try run(["config", "-z", "--show-scope", "--name-only", "--list"]).split(separator: "\0")
+        var drivers: Set<String> = []
+        for index in stride(from: 0, to: fields.count - 1, by: 2) where fields[index] == "local" || fields[index] == "worktree" {
+            if let match = fields[index + 1].wholeMatch(of: /filter\.(.+)\.[^.]+/) {
+                drivers.insert(String(match.1))
+            }
+        }
+        var git = self
+        git.overrides = drivers.sorted().flatMap { driver in ["clean", "smudge", "process"].map { (key: "filter.\(driver).\($0)", value: "") } }
+        return git
+    }
 
     func run(_ arguments: [String]) throws -> String {
         let process = Process()
         process.executableURL = URL(filePath: "/usr/bin/git")
-        process.arguments = ["-c", "core.quotePath=false"] + arguments
+        process.arguments = ["-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"] + arguments
         process.currentDirectoryURL = directory
-        process.environment = environment.isEmpty ? nil : environment
+        process.environment = processEnvironment
         let output = Pipe()
         let errors = Pipe()
         process.standardOutput = output
@@ -169,6 +185,18 @@ struct Git {
 
     func succeeds(_ arguments: [String]) -> Bool {
         (try? run(arguments)) != nil
+    }
+
+    private var processEnvironment: [String: String] {
+        var environment = environment.isEmpty ? ProcessInfo.processInfo.environment : environment
+        environment["GIT_NO_LAZY_FETCH"] = "1"
+        let first = Int(environment["GIT_CONFIG_COUNT"] ?? "") ?? 0
+        for (offset, override) in overrides.enumerated() {
+            environment["GIT_CONFIG_KEY_\(first + offset)"] = override.key
+            environment["GIT_CONFIG_VALUE_\(first + offset)"] = override.value
+        }
+        environment["GIT_CONFIG_COUNT"] = String(first + overrides.count)
+        return environment
     }
 }
 

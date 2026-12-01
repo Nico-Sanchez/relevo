@@ -197,7 +197,8 @@ Percent-encode every value (`%20` for a space; `+` stays a literal plus). Any
 page can open such a link, so nothing runs until the person sends the message:
 only then does Claude Code start, in a new worktree when the folder is a git
 repository, and in the **Manual** permission mode rather than the one used last
-(they can pick another before sending). An unknown account or a folder that isn't there
+(they can pick another before sending). The changes and pull request pane
+waits too, unless they press **Load Now** in it. An unknown account or a folder that isn't there
 shows an error and starts nothing. The link launches Relevo Code if it isn't
 running.
 

@@ -90,6 +90,7 @@ public final class Session: Identifiable {
     public private(set) var backgroundTasks: [RunningTask] = []
     public private(set) var applied: AppliedSettings?
     public private(set) var runningHook: String?
+    @ObservationIgnored public var onStart: (() -> Void)?
     @ObservationIgnored public var onReady: ((SessionInfo) -> Void)?
     @ObservationIgnored public var onMoment: ((Moment) -> Void)?
     @ObservationIgnored public var onFirstMessage: ((String) -> Void)?
@@ -267,6 +268,7 @@ public final class Session: Identifiable {
         }
         self.process = process
         status = .starting
+        onStart?()
         process.send(Wire.controlRequest(id: beginInitialize(), ["subtype": "initialize"]))
         Task { [weak self] in
             for await event in process.events {
