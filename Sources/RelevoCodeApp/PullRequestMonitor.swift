@@ -47,11 +47,11 @@ final class PullRequestMonitor {
         self.interval = interval
     }
 
-    convenience init(session: Session, environment: [String: String]) {
+    convenience init(session: Session, makeSource: @escaping @Sendable (URL) -> any PullRequestSource) {
         self.init(
             directory: { session.workingDirectory },
             isRepository: { GitDiff.isRepository($0) },
-            makeSource: { GitHubCLI(directory: $0, environment: environment) },
+            makeSource: makeSource,
             canDeliver: { session.canSend },
             deliver: { session.sendAutomated($0.text, summary: $0.summary) }
         )

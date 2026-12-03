@@ -43,7 +43,7 @@ struct SessionView: View {
         }
         .background(Color(nsColor: .textBackgroundColor))
         .inspector(isPresented: Binding(get: { showingSidePane && isRepository }, set: { showingSidePane = $0 })) {
-            SidePane(session: session, monitor: model.monitors[session.id], environment: model.environment ?? [:])
+            SidePane(session: session, model: model)
                 .inspectorColumnWidth(min: 280, ideal: 360, max: 640)
         }
         .onAppear {
