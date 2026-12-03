@@ -565,9 +565,25 @@ struct ResizeRenderTests {
             UsageWindow(id: "seven_day", utilization: 61, resetsAt: nil),
         ], for: .standard)
         model.record([
-            UsageWindow(id: "five_hour", utilization: 86, resetsAt: .now.addingTimeInterval(3600)),
-            UsageWindow(id: "seven_day", utilization: 20, resetsAt: nil),
+            UsageWindow(id: "five_hour", utilization: 100, resetsAt: .now.addingTimeInterval(9600)),
+            UsageWindow(id: "seven_day", utilization: 26, resetsAt: .now.addingTimeInterval(4 * 86400)),
         ], for: work)
+        model.record([
+            UsageWindow(id: "five_hour", utilization: 100, resetsAt: .now.addingTimeInterval(3600)),
+            UsageWindow(id: "seven_day", utilization: 100, resetsAt: .now.addingTimeInterval(3 * 86400)),
+        ], for: copy)
+        let toolbar = NSHostingView(rootView: UsageView(windows: model.usage(of: copy)).padding(8))
+        let toolbarWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 40), styleMask: [.titled], backing: .buffered, defer: false)
+        toolbarWindow.isReleasedWhenClosed = false
+        toolbarWindow.contentView = toolbar
+        toolbarWindow.setContentSize(toolbar.fittingSize)
+        toolbarWindow.orderFrontRegardless()
+        try await Task.sleep(for: .milliseconds(300))
+        let toolbarBitmap = try #require(toolbar.bitmapImageRepForCachingDisplay(in: toolbar.bounds))
+        toolbar.cacheDisplay(in: toolbar.bounds, to: toolbarBitmap)
+        try #require(toolbarBitmap.representation(using: .png, properties: [:]))
+            .write(to: URL(filePath: try #require(renderDirectory)).appending(path: "relevo-code-usage.png"))
+        toolbarWindow.close()
         let hosting = NSHostingView(rootView: AccountList(model: model, window: scene) {})
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
