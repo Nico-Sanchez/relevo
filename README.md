@@ -92,14 +92,18 @@ handover between shifts, which is what it does with your work.
    **System Settings › Privacy & Security**, scroll to the message about Relevo
    and click **Open Anyway**.
 
-It runs on macOS 14 or later, on Apple silicon and Intel, and lives in the
+Relevo Code, the desktop app for Claude Code sessions across accounts, comes in
+the same release and installs the same way from **Relevo-Code.zip**.
+
+Both run on macOS 14 or later, on Apple silicon and Intel. Relevo lives in the
 menu bar; turn on **Open at login** from its menu to keep it there. Every
 release is built by this repository's CI, and you can check that a download
 came from it:
 
 ```bash
-shasum -a 256 -c Relevo.zip.sha256
+shasum -a 256 -c Relevo.zip.sha256 Relevo-Code.zip.sha256
 gh attestation verify Relevo.zip -R Nico-Sanchez/relevo
+gh attestation verify Relevo-Code.zip -R Nico-Sanchez/relevo
 ```
 
 To update, replace the app with the new one. Because it isn't notarized, macOS
