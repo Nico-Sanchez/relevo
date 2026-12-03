@@ -95,6 +95,7 @@ public final class Session: Identifiable {
     @ObservationIgnored public var onMoment: ((Moment) -> Void)?
     @ObservationIgnored public var onFirstMessage: ((String) -> Void)?
     @ObservationIgnored public var onUsage: (([UsageWindow]) -> Void)?
+    @ObservationIgnored public var onSessionID: ((String) -> Void)?
 
     private let environment: [String: String]
     private let executable: URL?
@@ -377,7 +378,10 @@ public final class Session: Identifiable {
             if status == .idle {
                 status = .working
             }
-            sessionID = id
+            if sessionID != id {
+                sessionID = id
+                onSessionID?(id)
+            }
             self.model = model ?? self.model
             if let mode {
                 permissionMode = mode

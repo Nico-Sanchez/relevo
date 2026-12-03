@@ -287,6 +287,58 @@ import RelevoCI
         #expect(window.account == second)
     }
 
+    @Test func reopensTheConversationsThatWereOpenWhenItQuit() async throws {
+        let defaults = UserDefaults(suiteName: "relevo-tests-\(UUID().uuidString)")!
+        let before = model(defaults)
+        before.recent = [past("p-1"), past("p-2"), past("p-3")]
+        let window = window(before)
+        window.open(past("p-1"))
+        window.handOff(past("p-2"), to: second)
+        window.switchAccount(to: .standard)
+        window.open(past("p-3"))
+        window.close(try #require(before.sessions.first { $0.sessionID == "p-3" }))
+
+        let after = model(defaults)
+        after.recent = before.recent
+        await after.restoreOpenSessions()
+
+        #expect(after.sessions.map(\.sessionID) == ["p-2", "p-1"])
+        #expect(after.sessions.map { after.owner(of: $0) } == [second, .standard])
+        #expect(after.sessions.allSatisfy { $0.status == .dormant })
+    }
+
+    @Test func remembersAForkUnderTheIDClaudeGivesIt() async throws {
+        let defaults = UserDefaults(suiteName: "relevo-tests-\(UUID().uuidString)")!
+        let before = model(defaults)
+        before.recent = [past("desk-2")]
+        before.desktop = ["desk-2": DesktopSession(title: nil, isArchived: false)]
+        window(before).open(past("desk-2"))
+        let fork = try #require(before.sessions.first)
+        fork.apply(.sessionStarted(sessionID: "fork-2", model: nil, permissionMode: nil, directory: nil))
+
+        let after = model(defaults)
+        after.recent = [past("desk-2"), past("fork-2")]
+        await after.restoreOpenSessions()
+
+        #expect(after.sessions.map(\.sessionID) == ["fork-2"])
+        #expect(after.sessions.first?.title == "desk-2")
+    }
+
+    @Test func dropsAConversationItCantFindAnymore() async {
+        let defaults = UserDefaults(suiteName: "relevo-tests-\(UUID().uuidString)")!
+        let before = model(defaults)
+        before.recent = [past("kept"), past("gone")]
+        let window = window(before)
+        window.open(past("gone"))
+        window.open(past("kept"))
+
+        let after = model(defaults)
+        after.recent = [past("kept")]
+        await after.restoreOpenSessions()
+
+        #expect(after.sessions.map(\.sessionID) == ["kept"])
+    }
+
     @Test func pointsAtOtherAccountsThatNeedYou() {
         let model = model()
         let waiting = session(in: second)

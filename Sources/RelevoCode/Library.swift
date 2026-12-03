@@ -152,6 +152,18 @@ public enum SessionLibrary {
             .map { $0 }
     }
 
+    public static func session(_ id: String, in projectDirectories: [URL]) -> PastSession? {
+        let files = FileManager.default
+        for projects in projectDirectories {
+            for project in (try? files.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? [] {
+                let file = project.appending(path: "\(id).jsonl")
+                guard let date = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else { continue }
+                return summary(of: file, lastActivity: date)
+            }
+        }
+        return nil
+    }
+
     public static func summary(of file: URL, lastActivity: Date) -> PastSession? {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
         defer { try? handle.close() }
