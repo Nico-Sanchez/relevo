@@ -7,6 +7,8 @@ public struct NewSessionLink: Sendable, Equatable {
         case unknownAccount(String)
         case missingFolder
         case folderNotFound(String)
+        case missingSession
+        case unknownSession(String)
     }
 
     public let accountID: String
@@ -36,5 +38,21 @@ extension NewSessionLink {
         guard folder.hasPrefix("/"), FileManager.default.fileExists(atPath: folder, isDirectory: &isDirectory), isDirectory.boolValue
         else { throw .folderNotFound(folder) }
         return (account, URL(filePath: folder, directoryHint: .isDirectory).standardizedFileURL)
+    }
+}
+
+public enum SessionLink: Sendable, Equatable {
+    case new(NewSessionLink)
+    case open(sessionID: String)
+
+    public init(_ url: URL) throws(NewSessionLink.Problem) {
+        guard url.scheme?.lowercased() == "relevo-code", url.host() == "open", ["", "/"].contains(url.path()) else {
+            self = .new(try NewSessionLink(url))
+            return
+        }
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard let id = items.first(where: { $0.name == "session" })?.value, !id.isEmpty else { throw .missingSession }
+        guard id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else { throw .unknownSession(id) }
+        self = .open(sessionID: id)
     }
 }

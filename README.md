@@ -181,9 +181,9 @@ anything.
 
 Relevo Code, built with `scripts/build-code-app`, runs Claude Code sessions in
 several accounts at once, each with its own `CLAUDE_CONFIG_DIR`. Other local
-tools, such as a board of your issues, can open sessions in it and read every
-account's usage. The link and the file below are a contract: changing either
-is a breaking change.
+tools, such as a board of your issues, can open sessions in it, show the ones
+it has, send them messages and read every account's usage. The links and files
+below are a contract: changing any of them is a breaking change.
 
 ### Open a session: `relevo-code://new`
 
@@ -209,6 +209,46 @@ running.
 ```bash
 open "relevo-code://new?account=~/.claude&folder=%2FUsers%2Fana%2Fcode%2Fsite&prompt=Fix%20the%20header"
 ```
+
+### Show a session it has: `relevo-code://open`
+
+```text
+relevo-code://open?session=<session id>
+```
+
+`session` is the Claude Code session id, the name of its transcript without
+`.jsonl`: letters, digits and hyphens. Relevo Code shows that session in a
+window of its account. A session it closed is opened again, idle until you send
+something; an id it can't find shows an error.
+
+```bash
+open "relevo-code://open?session=41c5c4be-48f2-4f24-826c-d91e1ffe635d"
+```
+
+### Send a message to an open session: `code-inbox`
+
+Write a JSON file in `~/Library/Application Support/Relevo/code-inbox/`:
+
+```json
+{ "session": "41c5c4be-48f2-4f24-826c-d91e1ffe635d", "text": "The CI is red: fix it." }
+```
+
+- Write it under a name that doesn't end in `.json` and rename it to
+  `<id>.json`, so Relevo Code never reads half a file. The `<id>` is yours: the
+  result comes back under the same name.
+- While it runs, Relevo Code looks every second. It sends the text to the
+  session as if you had typed it, in the session's permission mode: it starts
+  the session's Claude Code if it was idle, or hands the text over mid-turn if
+  it is working. It only writes to sessions already open in it.
+- It moves the file to `claimed/` and then writes `done/<id>.json`: your
+  file's fields plus `ok`, `status` and `finishedAt`. `status` is `delivered`,
+  `queued` (the session was working and got it mid-turn), `notOpen` (no open
+  session has that id), `ended` (the session can't take messages until you
+  open it), `expired` (the file waited more than two minutes, for example
+  because Relevo Code wasn't running) or `invalid` (no `session`, or an empty
+  `text`). Results are deleted after a day.
+- Unlike a link, a message here runs without asking. Only programs running as
+  you can write it: Relevo Code creates the folder readable by you alone.
 
 ### Accounts and usage: `code-accounts.json`
 

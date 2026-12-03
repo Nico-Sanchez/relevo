@@ -57,6 +57,7 @@ final class AppModel {
     @ObservationIgnored var titleMaker: ((String, ClaudeAccount) async -> String?)?
     @ObservationIgnored var pullRequestSource: @Sendable (URL, [String: String]) -> any PullRequestSource = { GitHubCLI(directory: $0, environment: $1) }
     @ObservationIgnored var loadDiff: @Sendable (URL, DiffScope, [String: String]) throws -> DiffResult = GitDiff.load(in:scope:environment:)
+    @ObservationIgnored var inbox = Inbox()
     private(set) var titles: [String: String]
     private(set) var catalogs: [String: [ModelOption]]
     private(set) var accountEfforts: [String: String]
@@ -183,6 +184,7 @@ final class AppModel {
         await refreshRecent()
         await restoreOpenSessions()
         keepRecentFresh()
+        watchInbox()
     }
 
     func restoreOpenSessions() async {
@@ -227,7 +229,11 @@ final class AppModel {
     }
 
     func openLink(_ url: URL) throws(NewSessionLink.Problem) -> Session {
-        let link = try NewSessionLink(url)
+        let link: NewSessionLink
+        switch try SessionLink(url) {
+        case .open(let id): return try reopen(id)
+        case .new(let new): link = new
+        }
         let (account, folder) = try link.resolve(in: accounts)
         let isRepository = FileManager.default.fileExists(atPath: folder.appending(path: ".git").path)
         let session = newSession(in: folder, account: account, permissionMode: "default", worktree: isRepository, held: true)
@@ -235,13 +241,54 @@ final class AppModel {
         return session
     }
 
+    func reopen(_ id: String) throws(NewSessionLink.Problem) -> Session {
+        if let open = sessions.first(where: { $0.sessionID == id }) {
+            return open
+        }
+        let directories = SessionLibrary.projectDirectories(for: accounts)
+        guard let past = recent.first(where: { $0.id == id }) ?? SessionLibrary.session(id, in: directories) else { throw .unknownSession(id) }
+        let owner = owners[past.id] ?? SessionOwners.resolve([past.id], accounts: accounts, assigned: assigned, desktop: desktop)[past.id]
+        return open(past, in: accounts.first { $0.id == owner } ?? accounts.first ?? .standard)
+    }
+
+    func deliver(_ message: InboxMessage) -> InboxOutcome {
+        guard let session = sessions.first(where: { $0.sessionID == message.session }) else { return .notOpen }
+        guard session.acceptsMessages else { return .ended }
+        let busy = session.isBusy
+        session.send(message.text)
+        if case .ended = session.status {
+            return .ended
+        }
+        return busy ? .queued : .delivered
+    }
+
+    func readInbox(now: Date = .now) {
+        for request in inbox.take(now: now) {
+            let outcome: InboxOutcome = if let message = request.message { request.isExpired ? .expired : deliver(message) } else { .invalid }
+            inbox.finish(request, outcome, at: now)
+        }
+    }
+
+    private func watchInbox() {
+        inbox.prepare()
+        Task { [weak self] in
+            while true {
+                guard let self else { return }
+                self.readInbox()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
     static func describe(_ problem: NewSessionLink.Problem) -> String {
         switch problem {
-        case .notNewSessionLink: String(localized: "Relevo Code only opens relevo-code://new links.")
+        case .notNewSessionLink: String(localized: "Relevo Code only opens relevo-code://new and relevo-code://open links.")
         case .missingAccount: String(localized: "The link doesn't say which account to use.")
         case .unknownAccount(let id): String(localized: "No account here matches \(id). Add its folder in New Session first.")
         case .missingFolder: String(localized: "The link doesn't say which folder to open.")
         case .folderNotFound(let path): String(localized: "There's no folder at \(path).")
+        case .missingSession: String(localized: "The link doesn't say which session to open.")
+        case .unknownSession(let id): String(localized: "Relevo Code has no session \(id).")
         }
     }
 
