@@ -50,6 +50,13 @@ let transcriptLines = [
         #expect(SessionLibrary.summary(of: try writeTranscript([transcriptLines[0]]), lastActivity: .distantPast) == nil)
     }
 
+    @Test func findsASessionByItsID() throws {
+        let projects = try writeTranscript(transcriptLines, named: "wanted").deletingLastPathComponent().deletingLastPathComponent()
+
+        #expect(SessionLibrary.session("wanted", in: [projects])?.title == "Login bug")
+        #expect(SessionLibrary.session("missing", in: [projects]) == nil)
+    }
+
     @Test func listsTheMostRecentSessionsAcrossProjects() throws {
         let older = try writeTranscript(transcriptLines, named: "older")
         let newer = try writeTranscript(Array(transcriptLines.prefix(4)), named: "newer")

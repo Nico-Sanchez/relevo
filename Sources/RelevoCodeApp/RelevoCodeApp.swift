@@ -25,6 +25,11 @@ enum SidebarItem: Hashable {
     case recent(String)
 }
 
+struct OpenSession: Codable, Equatable {
+    let id: String
+    let account: String
+}
+
 @MainActor
 @Observable
 final class AppModel {
@@ -176,7 +181,31 @@ final class AppModel {
         await refreshAccounts()
         Task { await probeCatalogs() }
         await refreshRecent()
+        await restoreOpenSessions()
         keepRecentFresh()
+    }
+
+    func restoreOpenSessions() async {
+        let saved = defaults.data(forKey: "openSessions").flatMap { try? JSONDecoder().decode([OpenSession].self, from: $0) } ?? []
+        let known = Set(recent.map(\.id))
+        let missing = saved.map(\.id).filter { !known.contains($0) }
+        let (directories, desktop) = (SessionLibrary.projectDirectories(for: accounts), desktop)
+        let found = await Task.detached {
+            SessionLibrary.relevant(missing.compactMap { SessionLibrary.session($0, in: directories) }, desktop: desktop)
+        }.value
+        let candidates = recent + found
+        for entry in saved.reversed() {
+            guard let past = candidates.first(where: { $0.id == entry.id }),
+                  let account = accounts.first(where: { $0.id == entry.account }) else { continue }
+            _ = open(past, in: account)
+        }
+    }
+
+    private func saveOpenSessions() {
+        let open = sessions.compactMap { session in session.sessionID.map { OpenSession(id: $0, account: owner(of: session).id) } }
+        if let data = try? JSONEncoder().encode(open) {
+            defaults.set(data, forKey: "openSessions")
+        }
     }
 
     private func keepRecentFresh() {
@@ -351,6 +380,7 @@ final class AppModel {
         if !moved.configuration.fork {
             assign(id, to: account)
         }
+        saveOpenSessions()
         return moved
     }
 
@@ -463,14 +493,20 @@ final class AppModel {
         session.stop()
         monitors.removeValue(forKey: session.id)?.stop()
         held.remove(session.id)
-        if session.status != .dormant, let id = session.sessionID {
-            assign(id, to: owner(of: session))
-            if titles[id] == nil, let title = session.customTitle {
-                remember(title, for: id)
-            }
+        if session.status != .dormant {
+            remember(session)
         }
         drafts.removeValue(forKey: session.id)
         sessions.removeAll { $0.id == session.id }
+        saveOpenSessions()
+    }
+
+    private func remember(_ session: Session) {
+        guard let id = session.sessionID else { return }
+        assign(id, to: owner(of: session))
+        if titles[id] == nil, let title = session.customTitle {
+            remember(title, for: id)
+        }
     }
 
     func observe(_ session: Session) {
@@ -494,6 +530,11 @@ final class AppModel {
         session.onReady = { [weak self, weak session] info in
             guard let self, let session, !info.models.isEmpty else { return }
             self.remember(info.models, for: self.owner(of: session))
+        }
+        session.onSessionID = { [weak self, weak session] _ in
+            guard let self, let session else { return }
+            self.remember(session)
+            self.saveOpenSessions()
         }
     }
 
@@ -569,6 +610,7 @@ final class AppModel {
         } else {
             watch(session)
         }
+        saveOpenSessions()
     }
 
     func isHeld(_ session: Session) -> Bool {
