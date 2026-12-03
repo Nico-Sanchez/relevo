@@ -163,7 +163,7 @@ struct WindowRoot: View {
             .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
             .onChange(of: window.accountID) { _, current in accountID = current }
             .onChange(of: model.focusRequest) { _, request in window.receive(request) }
-            .onChange(of: model.waitingCount, initial: true) { _, count in
+            .onChange(of: model.attentionCount, initial: true) { _, count in
                 NSApp.dockTile.badgeLabel = count > 0 ? "\(count)" : nil
             }
     }

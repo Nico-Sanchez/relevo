@@ -84,8 +84,8 @@ final class AppModel {
         notifier.onOpen = { [weak self] in self?.reveal($0) }
     }
 
-    var waitingCount: Int {
-        sessions.filter { $0.status == .waitingForPermission }.count
+    var attentionCount: Int {
+        sessions.filter { attention(of: $0) != nil }.count
     }
 
     func reveal(_ id: Session.ID) {
