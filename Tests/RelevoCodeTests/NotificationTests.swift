@@ -117,16 +117,20 @@ import Testing
         #expect(opened.isEmpty)
     }
 
-    @Test func countsTheSessionsWaitingOnYou() {
+    @Test func countsTheSessionsWaitingOnYouOrUnread() {
         let (model, _) = setUp()
         let waiting = session()
         let other = session(in: second)
+        let finished = session()
         let idle = session()
-        model.sessions = [waiting, other, idle]
+        model.sessions = [waiting, other, finished, idle]
 
         waiting.apply(permission("Bash", ["command": "ls"]))
         other.apply(permission("Edit", ["file_path": "/work/app/a.swift"]))
+        finished.apply(.result(TurnResult(isError: false, text: "done", costUSD: nil, durationMS: nil)))
+        #expect(model.attentionCount == 3)
 
-        #expect(model.waitingCount == 2)
+        model.markSeen(.open(finished.id))
+        #expect(model.attentionCount == 2)
     }
 }
