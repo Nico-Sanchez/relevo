@@ -6,11 +6,15 @@
    **System Settings › Privacy & Security**, scroll to the message about Relevo
    and click **Open Anyway**.
 
-Runs on macOS 14 or later, on Apple silicon and Intel.
+Relevo Code, the desktop app for Claude Code sessions across accounts, installs
+the same way from **Relevo-Code.zip**.
 
-To check that this zip was built by the repository's CI from this tag:
+Both run on macOS 14 or later, on Apple silicon and Intel.
+
+To check that these zips were built by the repository's CI from this tag:
 
 ```bash
-shasum -a 256 -c Relevo.zip.sha256
+shasum -a 256 -c Relevo.zip.sha256 Relevo-Code.zip.sha256
 gh attestation verify Relevo.zip -R Nico-Sanchez/relevo
+gh attestation verify Relevo-Code.zip -R Nico-Sanchez/relevo
 ```

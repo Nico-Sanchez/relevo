@@ -4,16 +4,18 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 app="build/Relevo Code.app"
 open=false
+architectures=()
 
 for argument in "$@"; do
     case "$argument" in
         --open) open=true ;;
-        *) echo "usage: scripts/build-code-app [--open]" >&2; exit 64 ;;
+        --universal) architectures=(--arch arm64 --arch x86_64) ;;
+        *) echo "usage: scripts/build-code-app [--universal] [--open]" >&2; exit 64 ;;
     esac
 done
 
-swift build -c release --product RelevoCode
-binary="$(swift build -c release --show-bin-path)/RelevoCode"
+swift build -c release --product RelevoCode ${architectures[@]+"${architectures[@]}"}
+binary="$(swift build -c release --show-bin-path ${architectures[@]+"${architectures[@]}"})/RelevoCode"
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
